@@ -132,3 +132,161 @@ test('defaultCacheRoot: каталог данных DSH, а не папка пл
   // Папка плагина в путь кэша не входит.
   assert.ok(!root.includes('dsh-tinyasr-voice'));
 });
+
+test('сбой сети → понятная ошибка network и повтор скачивает заново', async (t) => {
+  const { catalog, assets } = makeFixture();
+  const cacheRoot = await tempCacheRoot(t);
+  const url = `https://huggingface.co/${catalog.repo}/resolve/${catalog.revision}/models/${assets.enRuUk.sourceFile}`;
+  const netError = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
+  let mode = 'fail';
+  const calls = [];
+  const fetcher = async (u) => {
+    calls.push(u);
+    if (mode === 'fail') throw netError;
+    return { ok: true, status: 200, body: Readable.from([assets.enRuUk.gz]) };
+  };
+  const manager = createModelManager({ cacheRoot, fetcher, catalog });
+
+  await assert.rejects(
+    () => manager.ensureArtifact('en-ru-uk'),
+    (error) => {
+      assert.ok(error instanceof ModelManagerError, 'ошибка менеджера');
+      assert.equal(error.code, 'network');
+      assert.match(error.message, /сбой сети/i);
+      assert.match(error.message, /повтор/i, 'подсказка повторить');
+      assert.match(error.message, /ECONNRESET/);
+      return true;
+    },
+  );
+  // Частичных файлов не осталось.
+  const dirEntries = existsSync(join(cacheRoot, 'en-ru-uk')) ? await readdir(join(cacheRoot, 'en-ru-uk')) : [];
+  assert.ok(dirEntries.every((name) => !name.includes('.part')));
+
+  // Повтор: сеть починилась — та же команда скачивает успешно.
+  mode = 'ok';
+  const result = await manager.ensureArtifact('en-ru-uk');
+  assert.equal(calls.length, 2);
+  assert.equal(result.fromCache, false);
+  assert.deepEqual(await readFile(result.path), assets.enRuUk.payload);
+});
+
+test('невалидный sha256 → понятная ошибка integrity, файл не сохранён, повтор помогает', async (t) => {
+  const { catalog, assets } = makeFixture();
+  const cacheRoot = await tempCacheRoot(t);
+  // Валидный gzip, но ДРУГОЕ содержимое → sha256/размер не совпадут с каталогом.
+  const wrongGz = gzipSync(Buffer.from('podmenennoe-soderzhimoe', 'utf8'));
+  let mode = 'wrong';
+  const fetcher = async () => ({ ok: true, status: 200, body: Readable.from([mode === 'wrong' ? wrongGz : assets.enRuUk.gz]) });
+  const manager = createModelManager({ cacheRoot, fetcher, catalog });
+
+  await assert.rejects(
+    () => manager.ensureArtifact('en-ru-uk'),
+    (error) => {
+      assert.ok(error instanceof ModelManagerError);
+      assert.equal(error.code, 'integrity');
+      assert.match(error.message, /целостност|sha256/i);
+      assert.match(error.message, /повтор/i);
+      return true;
+    },
+  );
+  // Битый файл не сохранён как артефакт: распакованного .tzf и манифеста нет.
+  assert.ok(!existsSync(join(cacheRoot, 'en-ru-uk', 'en-ru-uk.tzf')));
+  assert.ok(!existsSync(join(cacheRoot, 'en-ru-uk', 'manifest.json')));
+  assert.ok(!(await readdir(join(cacheRoot, 'en-ru-uk'))).some((n) => n.includes('.part')));
+
+  mode = 'right';
+  const result = await manager.ensureArtifact('en-ru-uk');
+  assert.equal(result.fromCache, false);
+  assert.deepEqual(await readFile(result.path), assets.enRuUk.payload);
+});
+
+test('HTTP-ошибка сервера → код http с понятным сообщением', async (t) => {
+  const { catalog } = makeFixture();
+  const cacheRoot = await tempCacheRoot(t);
+  const fetcher = async () => ({ ok: false, status: 503, body: Readable.from([]) });
+  const manager = createModelManager({ cacheRoot, fetcher, catalog });
+  await assert.rejects(
+    () => manager.ensureArtifact('en-ru-uk'),
+    (error) => {
+      assert.equal(error.code, 'http');
+      assert.match(error.message, /503/);
+      return true;
+    },
+  );
+});
+
+test('битый кэш: повреждённый файл → ошибка integrity + удаление, повтор скачивает заново', async (t) => {
+  const { catalog, assets } = makeFixture();
+  const cacheRoot = await tempCacheRoot(t);
+  let downloads = 0;
+  const fetcher = async () => {
+    downloads += 1;
+    return { ok: true, status: 200, body: Readable.from([assets.enRuUk.gz]) };
+  };
+  const manager = createModelManager({ cacheRoot, fetcher, catalog });
+  await manager.ensureArtifact('en-ru-uk');
+  assert.equal(downloads, 1);
+
+  // Порчим распакованный файл (повреждение кэша).
+  await writeFile(join(cacheRoot, 'en-ru-uk', 'en-ru-uk.tzf'), 'musor');
+
+  await assert.rejects(
+    () => manager.ensureArtifact('en-ru-uk'),
+    (error) => {
+      assert.equal(error.code, 'integrity');
+      assert.match(error.message, /повреждён/i);
+      assert.match(error.message, /удалён/i);
+      return true;
+    },
+  );
+  // Битый артефакт удалён из кэша.
+  assert.ok(!existsSync(join(cacheRoot, 'en-ru-uk')));
+
+  // Повторная подготовка скачивает заново.
+  const result = await manager.ensureArtifact('en-ru-uk');
+  assert.equal(downloads, 2);
+  assert.equal(result.fromCache, false);
+  assert.deepEqual(await readFile(result.path), assets.enRuUk.payload);
+});
+
+test('битый манифест кэша → понятная ошибка integrity, каталог удаляется', async (t) => {
+  const { catalog, assets } = makeFixture();
+  const cacheRoot = await tempCacheRoot(t);
+  const fetcher = async () => ({ ok: true, status: 200, body: Readable.from([assets.enRuUk.gz]) });
+  const manager = createModelManager({ cacheRoot, fetcher, catalog });
+  await manager.ensureArtifact('en-ru-uk');
+  await writeFile(join(cacheRoot, 'en-ru-uk', 'manifest.json'), '{ не json');
+
+  await assert.rejects(
+    () => manager.ensureArtifact('en-ru-uk'),
+    (error) => {
+      assert.equal(error.code, 'integrity');
+      assert.match(error.message, /манифест/i);
+      return true;
+    },
+  );
+  assert.ok(!existsSync(join(cacheRoot, 'en-ru-uk')));
+});
+
+test('inspect: кэш до/после и повреждение видны без скачивания', async (t) => {
+  const { catalog, assets } = makeFixture();
+  const cacheRoot = await tempCacheRoot(t);
+  let downloads = 0;
+  const fetcher = async () => {
+    downloads += 1;
+    return { ok: true, status: 200, body: Readable.from([assets.enRuUk.gz]) };
+  };
+  const manager = createModelManager({ cacheRoot, fetcher, catalog });
+
+  assert.equal((await manager.inspect('en-ru-uk')).cached, false);
+  await manager.ensureArtifact('en-ru-uk');
+  const hit = await manager.inspect('en-ru-uk');
+  assert.equal(hit.cached, true);
+  assert.equal(downloads, 1);
+
+  await writeFile(join(cacheRoot, 'en-ru-uk', 'en-ru-uk.tzf'), 'musor');
+  const broken = await manager.inspect('en-ru-uk');
+  assert.equal(broken.cached, false);
+  assert.match(broken.reason, /повреждение/i);
+  assert.equal(downloads, 1, 'inspect не качает');
+});
