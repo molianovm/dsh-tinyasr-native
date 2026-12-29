@@ -1,0 +1,44 @@
+{
+  "name": "dsh-tinyasr-voice",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Local voice input for DeepSeek Harness through tinyasr: Russian, English and Ukrainian processed on the user's machine; audio never leaves it.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "lib/",
+    "models/",
+    "locale/*.json",
+    "README.md",
+    "NOTICE.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-theme"
+      ]
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/molianovm/dsh-tinyasr-voice.git"
+  }
+}
