@@ -290,3 +290,102 @@ test('inspect: кэш до/после и повреждение видны бе�
   assert.match(broken.reason, /повреждение/i);
   assert.equal(downloads, 1, 'inspect не качает');
 });
+
+test('prepareDefaults: первый комплект (en-ru-uk + tinylid + silero-vad) одной операцией', async (t) => {
+  const { catalog, assets } = makeFixture();
+  const cacheRoot = await tempCacheRoot(t);
+  const gzByUrl = new Map([
+    [`https://huggingface.co/${catalog.repo}/resolve/${catalog.revision}/models/${assets.enRuUk.sourceFile}`, assets.enRuUk.gz],
+    [`https://huggingface.co/${catalog.repo}/resolve/${catalog.revision}/models/${assets.tinylid.sourceFile}`, assets.tinylid.gz],
+    [`https://huggingface.co/${catalog.repo}/resolve/${catalog.revision}/models/${assets.silero.sourceFile}`, assets.silero.gz],
+  ]);
+  const calls = [];
+  const fetcher = async (url) => {
+    calls.push(url);
+    const body = gzByUrl.get(url);
+    if (body === undefined) return { ok: false, status: 404, body: Readable.from([]) };
+    return { ok: true, status: 200, body: Readable.from([body]) };
+  };
+  const manager = createModelManager({ cacheRoot, fetcher, catalog });
+
+  const kit = await manager.prepareDefaults();
+
+  assert.deepEqual(Object.keys(kit), ['en-ru-uk', 'tinylid', 'silero-vad'], 'порядок комплекта');
+  assert.equal(calls.length, 3, 'три файла одной операцией');
+  for (const id of Object.keys(kit)) {
+    assert.equal(kit[id].fromCache, false);
+    assert.ok(existsSync(kit[id].path), `${id}: распакованный файл на месте`);
+  }
+  assert.deepEqual(await readFile(kit['en-ru-uk'].path), assets.enRuUk.payload);
+  assert.deepEqual(await readFile(kit.tinylid.path), assets.tinylid.payload);
+  assert.deepEqual(await readFile(kit['silero-vad'].path), assets.silero.payload);
+
+  // Повторный prepareDefaults — всё из кэша, ноль загрузок.
+  const again = await manager.prepareDefaults();
+  assert.equal(calls.length, 3, 'повтор не скачивает');
+  for (const id of Object.keys(again)) assert.equal(again[id].fromCache, true);
+});
+
+test('дедупликация: параллельные ensure одного артефакта → одно скачивание', async (t) => {
+  const { catalog, assets } = makeFixture();
+  const cacheRoot = await tempCacheRoot(t);
+  let downloads = 0;
+  const fetcher = async () => {
+    downloads += 1;
+    await new Promise((resolve) => setTimeout(resolve, 20)); // окно гонки
+    return { ok: true, status: 200, body: Readable.from([assets.enRuUk.gz]) };
+  };
+  const manager = createModelManager({ cacheRoot, fetcher, catalog });
+
+  const [a, b, c] = await Promise.all([
+    manager.ensureArtifact('en-ru-uk'),
+    manager.ensureArtifact('en-ru-uk'),
+    manager.ensureArtifact('en-ru-uk'),
+  ]);
+  assert.equal(downloads, 1, 'три параллельных вызова — одно скачивание');
+  assert.equal(a.path, b.path);
+  assert.equal(b.path, c.path);
+  assert.deepEqual(await readFile(a.path), assets.enRuUk.payload);
+});
+
+test('ensureLanguage: код языка → каноническое семейство; неизвестный язык → not-found', async (t) => {
+  const { catalog, assets } = makeFixture();
+  const cacheRoot = await tempCacheRoot(t);
+  const url = `https://huggingface.co/${catalog.repo}/resolve/${catalog.revision}/models/${assets.enRuUk.sourceFile}`;
+  const fetcher = async () => ({ ok: true, status: 200, body: Readable.from([assets.enRuUk.gz]) });
+  const manager = createModelManager({ cacheRoot, fetcher, catalog });
+
+  const ru = await manager.ensureLanguage('ru');
+  assert.equal(ru.id, 'en-ru-uk');
+  const en = await manager.ensureLanguage('en');
+  assert.equal(en.id, 'en-ru-uk');
+  assert.equal(en.path, ru.path, 'en и ru — одно семейство, одно скачивание');
+
+  await assert.rejects(
+    () => manager.ensureLanguage('xx'),
+    (error) => {
+      assert.ok(error instanceof ModelManagerError);
+      assert.equal(error.code, 'not-found');
+      assert.match(error.message, /xx/);
+      return true;
+    },
+  );
+  await assert.rejects(
+    () => manager.ensureArtifact('nonexistent-model'),
+    (error) => {
+      assert.equal(error.code, 'not-found');
+      return true;
+    },
+  );
+});
+
+test('модуль и конструктор без побочных эффектов: каталог кэша не создаётся до скачивания', async (t) => {
+  const { catalog } = makeFixture();
+  const cacheRoot = join(await tempCacheRoot(t), 'ещё', 'не', 'существует');
+  const fetcher = async () => { throw new Error('сеть не нужна'); };
+  const manager = createModelManager({ cacheRoot, fetcher, catalog });
+
+  const probe = await manager.inspect('en-ru-uk');
+  assert.equal(probe.cached, false);
+  assert.ok(!existsSync(cacheRoot), 'inspect/конструктор не создают каталоги');
+});
