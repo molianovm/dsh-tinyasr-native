@@ -19,8 +19,12 @@ export const inject = ['speechToText'];
 /** Идентификатор провайдера в реестре; выбран, чтобы не конфликтовать с `tinyasr-local` из dsh-tinyasr. */
 export const PROVIDER_ID = 'tinyasr-voice';
 
-/** Языковые подсказки провайдера; `auto` обязателен по контракту реестра. */
-export const LANGUAGES = Object.freeze(['auto', 'ru', 'en', 'uk']);
+/**
+ * Языковые подсказки провайдера (тикет #6): `auto` (обязателен по контракту
+ * реестра) + все 75 кодов каталога tinyasr. Источник — models/catalog.js;
+ * список совпадает с info.languages провайдера.
+ */
+export { PROVIDER_LANGUAGES as LANGUAGES } from './lib/tinyasr-provider.js';
 
 /** Каноническая проверка WAV DSH (вынесена в lib/wav.js; реэкспорт для совместимости). */
 export { wavDurationSeconds } from './lib/wav.js';

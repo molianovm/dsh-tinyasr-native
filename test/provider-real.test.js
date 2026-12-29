@@ -24,6 +24,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { apply, wavDurationSeconds, PROVIDER_ID, LANGUAGES } from '../index.js';
 import { createTinyAsrProvider, TinyAsrProviderError, resolveAdapterBinary, binaryMissingMessage, BINARY_ENV_VAR } from '../lib/tinyasr-provider.js';
+import { supportedLanguages } from '../models/catalog.js';
 import { ModelManagerError } from '../models/manager.js';
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
@@ -172,7 +173,7 @@ async function waitRequest(launcher, index = 0) {
 // Шов 1: регистрация провайдера в реестре speechToText.
 // ---------------------------------------------------------------------------
 
-test('apply регистрирует провайдера tinyasr-voice: languages auto/ru/en/uk, preparation есть', () => {
+test('apply регистрирует провайдера tinyasr-voice: languages auto + 75 языков каталога, preparation есть', () => {
   const ctx = makeFakeCtx();
   apply(ctx);
   assert.equal(ctx.providers.size, 1);
@@ -182,8 +183,10 @@ test('apply регистрирует провайдера tinyasr-voice: languag
   assert.equal(provider.info.location, 'host-local');
   assert.equal(typeof provider.info.name, 'string');
   assert.ok(provider.info.name.length > 0);
-  assert.deepEqual([...provider.info.languages], ['auto', 'ru', 'en', 'uk']);
-  assert.deepEqual([...LANGUAGES], ['auto', 'ru', 'en', 'uk']);
+  // Тикет #6: «Авто» + полный список 75 языков tinyasr (источник — каталог).
+  const allLanguages = ['auto', ...supportedLanguages()];
+  assert.deepEqual([...provider.info.languages], allLanguages);
+  assert.deepEqual([...LANGUAGES], allLanguages);
   // Настоящий провайдер догружает модели по требованию — preparation обязателен.
   assert.ok(provider.preparation, 'у настоящего провайдера должна быть procedure preparation');
   assert.equal(typeof provider.preparation.snapshot, 'function');
