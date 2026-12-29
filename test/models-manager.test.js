@@ -1,0 +1,134 @@
+/**
+ * Контракт-тесты менеджера моделей tinyasr (тикет #4, шов: models/manager.js).
+ *
+ * Инъекции: `fetcher` (фейковый загрузчик вместо сети), `catalog` (маленький
+ * каталог с фейковыми .gz через zlib.gzipSync), `cacheRoot` (временная папка).
+ * Реальной сети и реального каталога тесты не касаются.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+
+import { createModelManager, ModelManagerError, defaultCacheRoot, defaultSpeechDataRoot } from '../models/manager.js';
+
+const sha256Hex = (data) => createHash('sha256').update(data).digest('hex');
+
+/** Фейковый «артефакт»: распакованное содержимое + его gzip-контейнер. */
+function makeArtifact(name, payloadText) {
+  const payload = Buffer.from(payloadText, 'utf8');
+  const gz = gzipSync(payload);
+  return {
+    id: name,
+    sourceFile: `${name}.tzf.gz`,
+    label: `фейковое семейство ${name}`,
+    languages: [],
+    sha256: sha256Hex(gz),
+    size: gz.length,
+    payload,
+    gz,
+  };
+}
+
+/** Маленький каталог для тестов: два семейства + tinylid/silero-vad. */
+function makeFixture() {
+  const enRuUk = makeArtifact('en-ru-uk', 'fake-model-bytes-en-ru-uk');
+  const fa = makeArtifact('fa', 'fake-model-bytes-fa');
+  const tinylid = { ...makeArtifact('tinylid', 'fake-tinylid'), sourceFile: 'tinylid.bin.gz' };
+  const silero = { ...makeArtifact('silero-vad', 'fake-silero'), sourceFile: 'silero_vad.onnx.gz' };
+  const catalog = {
+    repo: 'test/tinyasr',
+    revision: 'a1b2c3d4e5f60123456789abcdef0123456789ab',
+    families: [enRuUk, fa],
+    sharedAssets: [tinylid, silero],
+    languageToFamily: { en: 'en-ru-uk', ru: 'en-ru-uk', uk: 'en-ru-uk', fa: 'fa' },
+  };
+  return { catalog, assets: { enRuUk, fa, tinylid, silero } };
+}
+
+/** Фейковый загрузчик: отдаёт заранее заготовленные байты по url. */
+function makeFetcher(routes) {
+  const calls = [];
+  const fetcher = async (url) => {
+    calls.push(url);
+    const route = routes[url];
+    if (route === undefined) return { ok: false, status: 404, body: Readable.from([]) };
+    if (route instanceof Error) throw route;
+    return { ok: true, status: 200, body: Readable.from([route]) };
+  };
+  return { fetcher, calls };
+}
+
+async function tempCacheRoot(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'tinyasr-t4-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('успешная загрузка: скачивание + распаковка + манифест, .gz не хранится', async (t) => {
+  const { catalog, assets } = makeFixture();
+  const cacheRoot = await tempCacheRoot(t);
+  const { enRuUk } = assets;
+  const url = `https://huggingface.co/${catalog.repo}/resolve/${catalog.revision}/models/${enRuUk.sourceFile}`;
+  const { fetcher, calls } = makeFetcher({ [url]: enRuUk.gz });
+  const manager = createModelManager({ cacheRoot, fetcher, catalog });
+
+  const result = await manager.ensureArtifact('en-ru-uk');
+
+  assert.deepEqual(calls, [url], 'загрузчик вызван ровно один раз по URL ревизии');
+  assert.equal(result.id, 'en-ru-uk');
+  assert.equal(result.fromCache, false);
+  assert.equal(result.path, join(cacheRoot, 'en-ru-uk', 'en-ru-uk.tzf'));
+
+  // Распакованный артефакт на месте и побайтово равен исходному payload.
+  const extracted = await readFile(result.path);
+  assert.deepEqual(extracted, enRuUk.payload);
+
+  // .gz НЕ хранится: в каталоге артефакта только распакованный файл и манифест.
+  const dirEntries = (await readdir(join(cacheRoot, 'en-ru-uk'))).sort();
+  assert.deepEqual(dirEntries, ['en-ru-uk.tzf', 'manifest.json']);
+  assert.ok(!existsSync(join(cacheRoot, 'en-ru-uk', 'en-ru-uk.tzf.gz')));
+  // Никаких частичных файлов не осталось.
+  assert.ok(dirEntries.every((name) => !name.includes('.part')));
+
+  // Манифест: sha256/размер распакованного артефакта + source про .gz.
+  const manifest = JSON.parse(await readFile(join(cacheRoot, 'en-ru-uk', 'manifest.json'), 'utf8'));
+  assert.deepEqual(manifest, {
+    file: 'en-ru-uk.tzf',
+    sha256: sha256Hex(enRuUk.payload),
+    size: enRuUk.payload.length,
+    revision: catalog.revision,
+    source: { file: enRuUk.sourceFile, sha256: enRuUk.sha256, size: enRuUk.size },
+  });
+});
+
+test('cache-hit: повторная подготовка не обращается к сети', async (t) => {
+  const { catalog, assets } = makeFixture();
+  const cacheRoot = await tempCacheRoot(t);
+  const url = `https://huggingface.co/${catalog.repo}/resolve/${catalog.revision}/models/${assets.enRuUk.sourceFile}`;
+  const { fetcher, calls } = makeFetcher({ [url]: assets.enRuUk.gz });
+  const first = createModelManager({ cacheRoot, fetcher, catalog });
+  const initial = await first.ensureArtifact('en-ru-uk');
+
+  // Новый менеджер (новая сессия) на том же кэше — сети быть не должно.
+  const second = createModelManager({ cacheRoot, fetcher, catalog });
+  const hit = await second.ensureArtifact('en-ru-uk');
+
+  assert.equal(calls.length, 1, 'второй вызов не должен качать');
+  assert.equal(hit.fromCache, true);
+  assert.equal(hit.path, initial.path);
+  assert.deepEqual(JSON.parse(await readFile(join(cacheRoot, 'en-ru-uk', 'manifest.json'), 'utf8')), initial.manifest);
+});
+
+test('defaultCacheRoot: каталог данных DSH, а не папка плагина', () => {
+  const root = defaultCacheRoot();
+  assert.equal(root, join(defaultSpeechDataRoot(), 'tinyasr', 'models'));
+  assert.match(defaultSpeechDataRoot(), /[\\/]\.dsh[\\/]speech-to-text$/);
+  // Папка плагина в путь кэша не входит.
+  assert.ok(!root.includes('dsh-tinyasr-voice'));
+});
