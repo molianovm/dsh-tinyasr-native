@@ -1,4 +1,4 @@
-# T1 (plumbing): one-shot CLI on a synthetic WAV returns the documented JSON structure.
+﻿# T1 (plumbing): one-shot CLI on a synthetic WAV returns the documented JSON structure.
 # Input: WAV 16 kHz mono PCM16 (synthetic sine). Output contract:
 #   {"text": <string>, "audioSeconds": <number>, "inferenceSeconds": <number>, "language": <string>}
 # Exit code 0 on success.

@@ -1,4 +1,4 @@
-# Generates a synthetic WAV file: 16 kHz, mono, 16-bit PCM (the format the adapter accepts).
+﻿# Generates a synthetic WAV file: 16 kHz, mono, 16-bit PCM (the format the adapter accepts).
 # Used by plumbing tests that must not depend on real speech.
 # Bytes are appended explicitly (little-endian): BinaryWriter overload resolution in PowerShell
 # is unreliable for int16 values and produced a malformed header before.

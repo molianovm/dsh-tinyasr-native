@@ -1,4 +1,4 @@
-# T2 (plumbing): resident serve mode — model loads once, a queue of dictations is served.
+﻿# T2 (plumbing): resident serve mode — model loads once, a queue of dictations is served.
 # Two JSON-lines requests in -> two JSON-lines responses out, ids echoed, status ok.
 . "$PSScriptRoot\lib\New-SynthWav.ps1"
 . "$PSScriptRoot\lib\Invoke-Serve.ps1"

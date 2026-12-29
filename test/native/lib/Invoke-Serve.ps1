@@ -1,4 +1,4 @@
-# Helper: runs the adapter in serve mode, sends JSON-lines requests on stdin,
+﻿# Helper: runs the adapter in serve mode, sends JSON-lines requests on stdin,
 # collects JSON-lines responses from stdout until the process exits.
 function Invoke-Serve {
     param(
