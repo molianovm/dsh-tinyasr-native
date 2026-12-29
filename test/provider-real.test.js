@@ -23,7 +23,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { apply, wavDurationSeconds, PROVIDER_ID, LANGUAGES } from '../index.js';
-import { createTinyAsrProvider, TinyAsrProviderError } from '../lib/tinyasr-provider.js';
+import { createTinyAsrProvider, TinyAsrProviderError, resolveAdapterBinary, binaryMissingMessage, BINARY_ENV_VAR } from '../lib/tinyasr-provider.js';
 import { ModelManagerError } from '../models/manager.js';
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
@@ -147,6 +147,25 @@ async function makeProvider(overrides = {}) {
     ...overrides.providerOptions,
   });
   return { provider, launcher, tempDir };
+}
+
+/** Ждать выполнения условия (асинхронные события процесса/состояния). */
+async function waitFor(condition, timeoutMs = 5000) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    if (await condition()) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`waitFor: условие не выполнилось за ${timeoutMs} мс`);
+}
+
+/** Дождаться, пока фиктивный адаптер получит хотя бы один запрос. */
+async function waitRequest(launcher, index = 0) {
+  await waitFor(() => launcher.launches.length > index);
+  const { logPath } = launcher.launches[index];
+  await waitFor(async () => {
+    try { return (await readFile(logPath, 'utf8')).trim().length > 0; } catch { return false; }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -333,4 +352,294 @@ test('wavDurationSeconds считает длительность канонич�
   assert.ok(Math.abs(wavDurationSeconds(buildWav(2)) - 2 / 32000) < 1e-12);
   assert.ok(Math.abs(wavDurationSeconds(buildWav(32000)) - 1) < 1e-12);
   assert.throws(() => wavDurationSeconds(new Uint8Array([1, 2, 3])), /canonical/);
+});
+
+// ---------------------------------------------------------------------------
+// Шов 6: отмена по signal во время ожидания ответа — адаптер убивается.
+// ---------------------------------------------------------------------------
+
+test('отмена по signal убивает резидентный адаптер и отклоняет диктовку', async () => {
+  const { provider, launcher, tempDir } = await makeProvider({ launcherEnv: { FAKE_MODE: 'hang' } });
+  try {
+    const controller = new AbortController();
+    const dictation = provider.transcribe({ audio: buildWav(3200), language: 'ru' }, controller.signal);
+    await waitRequest(launcher);
+    controller.abort(new Error('user cancelled'));
+    await assert.rejects(dictation, /user cancelled/);
+    // Адаптер убит: процесс завершился.
+    const { proc } = launcher.launches[0];
+    await waitFor(() => proc.exitCode !== null || proc.signalCode !== null);
+  } finally {
+    provider.dispose?.();
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Шов 7: маппинг ошибок в понятные русские сообщения.
+// ---------------------------------------------------------------------------
+
+test('ошибка адаптера (status=error) → русское сообщение, код adapter', async () => {
+  const { provider, tempDir } = await makeProvider({ launcherEnv: { FAKE_MODE: 'error', FAKE_ERROR: 'распознавание: не удалось прочитать модель' } });
+  try {
+    await assert.rejects(
+      provider.transcribe({ audio: buildWav(3200), language: 'ru' }, new AbortController().signal),
+      (error) => {
+        assert.ok(error instanceof TinyAsrProviderError);
+        assert.equal(error.code, 'adapter');
+        assert.match(error.message, /Нативный адаптер tinyasr сообщил об ошибке распознавания: распознавание: не удалось прочитать модель/);
+        return true;
+      });
+  } finally {
+    provider.dispose?.();
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('сбой загрузки модели → код model, сообщение менеджера сохраняется', async () => {
+  const modelManager = makeFakeManager({
+    async ensureLanguage() {
+      throw new ModelManagerError('network', 'en-ru-uk', 'Сбой сети при скачивании модели «en-ru-uk»: ECONNRESET. Проверьте подключение к интернету и повторите.');
+    },
+  });
+  const { provider, tempDir } = await makeProvider({ modelManager });
+  try {
+    await assert.rejects(
+      provider.transcribe({ audio: buildWav(3200), language: 'ru' }, new AbortController().signal),
+      (error) => {
+        assert.ok(error instanceof TinyAsrProviderError);
+        assert.equal(error.code, 'model');
+        assert.match(error.message, /Сбой сети при скачивании модели/);
+        return true;
+      });
+  } finally {
+    provider.dispose?.();
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('отмена загрузки модели менеджером → код cancelled', async () => {
+  const modelManager = makeFakeManager({
+    async ensureLanguage() {
+      throw new ModelManagerError('aborted', 'en-ru-uk', 'Скачивание модели «en-ru-uk» отменено.');
+    },
+  });
+  const { provider, tempDir } = await makeProvider({ modelManager });
+  try {
+    await assert.rejects(
+      provider.transcribe({ audio: buildWav(3200), language: 'ru' }, new AbortController().signal),
+      (error) => {
+        assert.ok(error instanceof TinyAsrProviderError);
+        assert.equal(error.code, 'cancelled');
+        return true;
+      });
+  } finally {
+    provider.dispose?.();
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('отсутствие бинарника → русская ошибка с инструкцией сборки, код binary-missing', async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'tinyasr-tmp-'));
+  const { provider } = await makeProvider({ binaryPath: join(tempDir, 'нет-такого-адаптера.exe'), tempDir });
+  try {
+    await assert.rejects(
+      provider.transcribe({ audio: buildWav(3200), language: 'ru' }, new AbortController().signal),
+      (error) => {
+        assert.ok(error instanceof TinyAsrProviderError);
+        assert.equal(error.code, 'binary-missing');
+        assert.match(error.message, /не найден/);
+        assert.match(error.message, /native\\README\.md/);
+        assert.match(error.message, /cargo build --release/);
+        assert.match(error.message, new RegExp(BINARY_ENV_VAR));
+        return true;
+      });
+  } finally {
+    provider.dispose?.();
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('адаптер упал без ответа → ошибка протокола, код protocol', async () => {
+  const { provider, tempDir } = await makeProvider({ launcherEnv: { FAKE_MODE: 'crash' } });
+  try {
+    await assert.rejects(
+      provider.transcribe({ audio: buildWav(3200), language: 'ru' }, new AbortController().signal),
+      (error) => {
+        assert.ok(error instanceof TinyAsrProviderError);
+        assert.equal(error.code, 'protocol');
+        assert.match(error.message, /завершился неожиданно/);
+        return true;
+      });
+  } finally {
+    provider.dispose?.();
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('адаптер ответил не JSON → ошибка протокола, код protocol', async () => {
+  const { provider, tempDir } = await makeProvider({ launcherEnv: { FAKE_MODE: 'bad-json' } });
+  try {
+    await assert.rejects(
+      provider.transcribe({ audio: buildWav(3200), language: 'ru' }, new AbortController().signal),
+      (error) => {
+        assert.ok(error instanceof TinyAsrProviderError);
+        assert.equal(error.code, 'protocol');
+        assert.match(error.message, /ответил не JSON/);
+        return true;
+      });
+  } finally {
+    provider.dispose?.();
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Шов 8: preparation — «Скачать и подготовить».
+// ---------------------------------------------------------------------------
+
+test('preparation: prepare → ready; подписчик уведомляется о смене состояния', async () => {
+  const { provider, tempDir } = await makeProvider();
+  try {
+    const prep = provider.preparation;
+    assert.equal(prep.snapshot().phase, 'unprepared');
+    let notifications = 0;
+    const unsubscribe = prep.subscribe(() => { notifications += 1; });
+    prep.prepare();
+    await waitFor(() => prep.snapshot().phase === 'ready');
+    assert.ok(notifications >= 1, 'слушатель preparation должен уведомляться');
+    unsubscribe();
+    // Повторная подготовка после ready не ломает состояние.
+    prep.prepare();
+    await waitFor(() => prep.snapshot().phase === 'ready');
+  } finally {
+    provider.dispose?.();
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('preparation: отсутствие бинарника → failed с инструкцией сборки', async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'tinyasr-tmp-'));
+  const { provider } = await makeProvider({ binaryPath: join(tempDir, 'нет-такого-адаптера.exe'), tempDir });
+  try {
+    const prep = provider.preparation;
+    prep.prepare();
+    await waitFor(() => prep.snapshot().phase === 'failed');
+    assert.match(prep.snapshot().message, /не найден/);
+    assert.match(prep.snapshot().message, /native\\README\.md/);
+  } finally {
+    provider.dispose?.();
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('preparation: сбой загрузки модели → failed с русским сообщением', async () => {
+  const modelManager = makeFakeManager({
+    async prepareDefaults() {
+      throw new ModelManagerError('http', 'en-ru-uk', 'HuggingFace ответил HTTP 500 при скачивании модели «en-ru-uk». Повторите позже.');
+    },
+  });
+  const { provider, tempDir } = await makeProvider({ modelManager });
+  try {
+    const prep = provider.preparation;
+    prep.prepare();
+    await waitFor(() => prep.snapshot().phase === 'failed');
+    assert.match(prep.snapshot().message, /HTTP 500/);
+  } finally {
+    provider.dispose?.();
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('preparation: cancel прерывает подготовку → cancelled', async () => {
+  // Менеджер «висит» до отмены сигнала — как реальное скачивание.
+  // Как и настоящий менеджер (models/manager.js): throwIfAborted на входе —
+  // если отмена случилась до вызова, сразу падаем, а не виснем вечно.
+  const modelManager = makeFakeManager({
+    prepareDefaults({ signal }) {
+      return new Promise((_resolve, reject) => {
+        if (signal?.aborted) {
+          reject(new ModelManagerError('aborted', 'en-ru-uk', 'Скачивание модели «en-ru-uk» отменено.'));
+          return;
+        }
+        signal.addEventListener('abort', () => {
+          reject(new ModelManagerError('aborted', 'en-ru-uk', 'Скачивание модели «en-ru-uk» отменено.'));
+        }, { once: true });
+      });
+    },
+  });
+  const { provider, tempDir } = await makeProvider({ modelManager });
+  try {
+    const prep = provider.preparation;
+    prep.prepare();
+    await waitFor(() => prep.snapshot().phase !== 'unprepared');
+    await prep.cancel();
+    assert.equal(prep.snapshot().phase, 'cancelled');
+  } finally {
+    provider.dispose?.();
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Шов 9: dispose останавливает резидентный адаптер.
+// ---------------------------------------------------------------------------
+
+test('dispose останавливает резидентный адаптер', async () => {
+  const { provider, launcher, tempDir } = await makeProvider();
+  try {
+    await provider.transcribe({ audio: buildWav(3200), language: 'ru' }, new AbortController().signal);
+    assert.equal(launcher.launches.length, 1);
+    const { proc } = launcher.launches[0];
+    await provider.dispose();
+    await waitFor(() => proc.exitCode !== null || proc.signalCode !== null);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Шов 10: поиск бинарника (дизайн-решение тикета #5).
+// ---------------------------------------------------------------------------
+
+test('resolveAdapterBinary: TINYASR_ADAPTER_BIN переопределяет дефолт native/target/release', () => {
+  const custom = 'D:\\tools\\tinyasr-adapter.exe';
+  assert.equal(resolveAdapterBinary({ env: { [BINARY_ENV_VAR]: custom } }), custom);
+  assert.equal(resolveAdapterBinary({ env: { [BINARY_ENV_VAR]: '   ' }, pluginRoot: 'C:\\root' }),
+    join('C:\\root', 'native', 'target', 'release', 'tinyasr-adapter.exe'));
+  assert.equal(resolveAdapterBinary({ env: {}, pluginRoot: 'C:\\root' }),
+    join('C:\\root', 'native', 'target', 'release', 'tinyasr-adapter.exe'));
+  assert.equal(binaryMissingMessage('X:\\a.exe'),
+    'Нативный адаптер tinyasr не найден: X:\\a.exe. '
+    + 'Соберите его из исходников (инструкция — native\\README.md): активируйте x64-окружение MSVC (vcvars64) '
+    + 'и выполните cargo build --release в каталоге native\\. '
+    + `Либо укажите путь к уже собранному tinyasr-adapter.exe в переменной окружения ${BINARY_ENV_VAR}.`);
+});
+
+// ---------------------------------------------------------------------------
+// Опциональный e2e с реальным бинарником и русской фикстурой: TINYASR_E2E=1.
+// В дефолтный прогон не входит; требует собранного адаптера
+// (native/target/release/tinyasr-adapter.exe или TINYASR_ADAPTER_BIN) и
+// прогретого кэша моделей (%USERPROFILE%\.dsh\speech-to-text\tinyasr\models).
+// ---------------------------------------------------------------------------
+
+const E2E_ENABLED = process.env.TINYASR_E2E === '1';
+const FIXTURE_WAV = join(TEST_DIR, 'fixtures', 'converted', '10221250944584729444.wav');
+
+test('e2e: реальная русская диктовка через собранный адаптер (TINYASR_E2E=1)', { skip: !E2E_ENABLED }, async () => {
+  const audio = new Uint8Array(await readFile(FIXTURE_WAV));
+  // Фикстура FLEURS ru_ru: ~4.8 с 16 kHz mono PCM16.
+  const provider = createTinyAsrProvider(); // дефолты: бинарник из native/target/release, настоящий менеджер моделей
+  try {
+    for (const language of ['ru', 'auto']) {
+      const result = await provider.transcribe({ audio, language }, new AbortController().signal);
+      assert.ok(result.text.trim().length > 0, `пустой текст для ${language}`);
+      assert.ok(result.audioSeconds > 4 && result.audioSeconds < 6, `audioSeconds=${result.audioSeconds}`);
+      assert.ok(Number.isFinite(result.inferenceSeconds) && result.inferenceSeconds >= 0);
+      console.log(`[e2e ${language}] текст: ${result.text}`);
+      console.log(`[e2e ${language}] метрики: audioSeconds=${result.audioSeconds}, inferenceSeconds=${result.inferenceSeconds}`);
+    }
+  } finally {
+    await provider.dispose();
+  }
 });
