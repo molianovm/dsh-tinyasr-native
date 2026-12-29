@@ -14,6 +14,8 @@
     "index.js",
     "client.js",
     "cordis.patch.yml",
+    "lib/",
+    "models/",
     "locale/*.json",
     "README.md",
     "NOTICE.md",
