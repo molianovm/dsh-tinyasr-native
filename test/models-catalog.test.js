@@ -16,6 +16,7 @@ import {
   DEFAULT_CATALOG,
   assetById,
   resolveFamilyId,
+  normalizeLanguageCode,
   supportedLanguages,
   buildAssetUrl,
   extractedFileName,
@@ -96,6 +97,27 @@ test('resolveFamilyId: точные коды, вариантыREGION/письм�
   assert.equal(resolveFamilyId(''), null);
   assert.equal(resolveFamilyId(null), null);
   assert.equal(resolveFamilyId(undefined), null);
+});
+
+test('normalizeLanguageCode: базовый канонический код таблицы или null (общая нормализация для провайдера)', () => {
+  // Точные коды — без изменений.
+  assert.equal(normalizeLanguageCode('ru'), 'ru');
+  assert.equal(normalizeLanguageCode('RU'), 'ru');
+  assert.equal(normalizeLanguageCode(' pt-BR '), 'pt');
+  assert.equal(normalizeLanguageCode('zh-Hant'), 'zh');
+  assert.equal(normalizeLanguageCode('sr-Latn'), 'sr');
+  assert.equal(normalizeLanguageCode('uz_Cyrl'), 'uz');
+  assert.equal(normalizeLanguageCode('nb'), 'nb');
+  // Неизвесный/пустой ввод — null (тот же контракт, что у resolveFamilyId).
+  assert.equal(normalizeLanguageCode('xx'), null);
+  assert.equal(normalizeLanguageCode(''), null);
+  assert.equal(normalizeLanguageCode('  '), null);
+  assert.equal(normalizeLanguageCode(null), null);
+  assert.equal(normalizeLanguageCode(undefined), null);
+  // Связь с таблицей: каждый нормализованный код — ключ LANGUAGE_TO_FAMILY.
+  for (const code of supportedLanguages()) {
+    assert.equal(normalizeLanguageCode(code), code);
+  }
 });
 
 test('первый комплект: en-ru-uk + tinylid + silero-vad одной операцией', () => {

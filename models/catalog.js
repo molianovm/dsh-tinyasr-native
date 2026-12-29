@@ -211,6 +211,24 @@ export function resolveFamilyId(language, catalog = DEFAULT_CATALOG) {
   return catalog.languageToFamily[base] ?? null;
 }
 
+/**
+ * Канонический базовый код языка из таблицы tinyasr: нормализация регистра,
+ * пробелов и региона/письменности (`zh-Hant` → `zh`, `pt-BR` → `pt`,
+ * `uz_Cyrl` → `uz`). Единственный источник нормализации кодов — каталог:
+ * провайдер (`canonicalLanguageCode` в lib/tinyasr-provider.js) переиспользует
+ * эту функцию, а не дублирует правила (finding S8 фикс-ревью).
+ * @param language - исходный код языка или подсказка (строка).
+ * @param catalog - каталог (по умолчанию настоящий); инъекция для тестов.
+ * @returns базовый канонический код или null, если язык не поддержан tinyasr.
+ */
+export function normalizeLanguageCode(language, catalog = DEFAULT_CATALOG) {
+  if (typeof language !== 'string') return null;
+  const normalized = language.trim().toLowerCase();
+  if (normalized.length === 0) return null;
+  const base = normalized.split(/[-_]/)[0];
+  return catalog.languageToFamily[base] !== undefined ? base : null;
+}
+
 /** Отсортированный список всех поддерживаемых языковых кодов (75). */
 export function supportedLanguages(catalog = DEFAULT_CATALOG) {
   return Object.keys(catalog.languageToFamily).sort();
