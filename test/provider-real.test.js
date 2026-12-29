@@ -199,7 +199,7 @@ test('«Авто»: prepareDefaults (en-ru-uk + tinylid + silero-vad), без la
   }
 });
 
-test('serve-адаптер запускается с аргументами протокола: --model/--vad/--lid/--lang auto', async () => {
+test('serve-адаптер запускается с аргументами протокола: --model/--vad/--lid/--lang auto/--beam 4/--candidates', async () => {
   const { provider, launcher, tempDir } = await makeProvider();
   try {
     await provider.transcribe({ audio: buildWav(3200), language: 'auto' }, new AbortController().signal);
@@ -210,6 +210,10 @@ test('serve-адаптер запускается с аргументами пр
     assert.equal(flag('--vad'), 'C:\\fake-cache\\silero-vad\\silero_vad.onnx');
     assert.equal(flag('--lid'), 'C:\\fake-cache\\tinylid\\tinylid.bin');
     assert.equal(flag('--lang'), 'auto');
+    // P2 фикс-ревью: beam провайдер передаёт явно (спека: beam=4, максимальное качество).
+    assert.equal(flag('--beam'), '4');
+    // P1 фикс-ревью: полный список кандидатов tinylid (75 кодов каталога).
+    assert.equal(flag('--candidates'), supportedLanguages().join(','));
   } finally {
     provider.dispose?.();
     await rm(tempDir, { recursive: true, force: true });
@@ -281,6 +285,59 @@ test('отмена по signal убивает резидентный адапт�
     // Адаптер убит: процесс завершился.
     const { proc } = launcher.launches[0];
     await waitFor(() => proc.exitCode !== null || proc.signalCode !== null);
+  } finally {
+    provider.dispose?.();
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Шов 6b: отмена одной диктовки (P5/S14 фикс-ревью) — поведение зафиксировано
+// явно: завершается резидентная сессия, остальные in-flight диктовки отклоняются
+// кодом cancelled с понятным сообщением, следующая диктовка перегружает модель.
+// ---------------------------------------------------------------------------
+
+test('P5/S14: отмена одной диктовки завершает сессию; in-flight диктовка отклоняется cancelled; следующая перегружает модель', async () => {
+  const { provider, launcher, tempDir } = await makeProvider({ launcherEnv: { FAKE_MODE: 'hang' } });
+  try {
+    const controllerA = new AbortController();
+    const dictationA = provider.transcribe({ audio: buildWav(3200), language: 'ru' }, controllerA.signal);
+    await waitRequest(launcher, 0);
+    const controllerB = new AbortController();
+    const dictationB = provider.transcribe({ audio: buildWav(3200), language: 'ru' }, controllerB.signal);
+    // Вторая диктовка попала в ту же резидентную сессию (её запрос — в том же логе).
+    const { logPath } = launcher.launches[0];
+    await waitFor(async () => {
+      const lines = (await readFile(logPath, 'utf8')).split('\n').filter((l) => l.trim().length > 0);
+      return lines.length >= 2;
+    });
+
+    // Обработчик отклонения B вешаем ДО отмены A: killSession отклоняет всех
+    // ожидающих синхронно, иначе сработает unhandled rejection.
+    const rejectedB = assert.rejects(dictationB, (error) => {
+      assert.ok(error instanceof TinyAsrProviderError);
+      assert.equal(error.code, 'cancelled');
+      assert.match(error.message, /адаптер tinyasr остановлен/);
+      return true;
+    });
+    controllerA.abort(new Error('user cancelled A'));
+    await assert.rejects(dictationA, /user cancelled A/);
+    // Dиктовка B отклонена: сессия завершена отменой A (адаптер синхронен в инференсе —
+    // per-request отмена протоколом нетривиальна; поведение задокументировано в README).
+    await rejectedB;
+    // Резидентный адаптер убит.
+    const { proc } = launcher.launches[0];
+    await waitFor(() => proc.exitCode !== null || proc.signalCode !== null);
+
+    // Следующая диктовка перегружает модель: новый процесс адаптера.
+    const controllerC = new AbortController();
+    const dictationC = provider
+      .transcribe({ audio: buildWav(3200), language: 'ru' }, controllerC.signal)
+      .catch(() => { /* отмену при dispose проигнорируем */ });
+    await waitRequest(launcher, 1);
+    assert.equal(launcher.launches.length, 2, 'следующая диктовка — новый резидентный адаптер');
+    controllerC.abort();
+    await dictationC.catch(() => {});
   } finally {
     provider.dispose?.();
     await rm(tempDir, { recursive: true, force: true });

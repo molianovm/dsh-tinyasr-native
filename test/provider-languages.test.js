@@ -162,6 +162,70 @@ test('связка S13: «Авто» потребляет ролевой отв�
   }
 });
 
+// ---------------------------------------------------------------------------
+// Протокол «Авто» с догрузкой (finding P1 фикс-ревью): адаптер получает полный
+// список кандидатов (--candidates, 75 кодов каталога); если tinylid определил
+// язык вне загруженной модели — статус outside-model вместо текста; провайдер
+// делает ensureLanguage(детектированный код) → перезапуск сессии → ОДИН повтор.
+// ---------------------------------------------------------------------------
+
+test('P1: «Авто» вне модели — outside-model → догрузка семейства → один повтор диктовки', async () => {
+  const frDeKit = { id: 'fr-de', path: 'C:\\fake-cache\\fr-de\\fr-de.tzf', manifest: {}, fromCache: false };
+  const modelManager = makeFakeManager({
+    async ensureLanguage(language, { signal } = {}) {
+      modelManager.calls.push({ method: 'ensureLanguage', language });
+      signal?.throwIfAborted();
+      return language === 'fr' ? frDeKit : modelManager.kit['en-ru-uk'];
+    },
+  });
+  const { provider, launcher, tempDir } = await makeProvider({
+    modelManager,
+    launcherEnv: { FAKE_AUTO_LANG: 'fr' },
+  });
+  try {
+    const result = await provider.transcribe({ audio: buildWav(3200), language: 'auto' }, new AbortController().signal);
+    assert.equal(typeof result.text, 'string', 'повтор диктовки успешен');
+    // Полные кандидаты уходят адаптеру в аргументах serve.
+    const firstArgs = launcher.launches[0].args;
+    assert.equal(firstArgs[firstArgs.indexOf('--candidates') + 1], supportedLanguages().join(','),
+      '--candidates: полный список 75 кодов каталога');
+    // Обнаружен язык вне модели → сессия перезапущена с моделью семейства fr.
+    assert.equal(launcher.launches.length, 2, 'перезапуск сессии с моделью догруженного семейства');
+    const retryArgs = launcher.launches[1].args;
+    assert.equal(retryArgs[retryArgs.indexOf('--model') + 1], frDeKit.path, '--model = семейство детектированного языка');
+    assert.ok(modelManager.calls.some((c) => c.method === 'ensureLanguage' && c.language === 'fr'),
+      'ensureLanguage(детектированный код)');
+    // Первый запрос — авто (без lang), повтор — с явным каноническим кодом.
+    const firstRequests = await readRequests(launcher.launches[0].logPath);
+    assert.equal(firstRequests.length, 1);
+    assert.equal(firstRequests[0].lang, undefined);
+    const retryRequests = await readRequests(launcher.launches[1].logPath);
+    assert.equal(retryRequests.length, 1);
+    assert.equal(retryRequests[0].lang, 'fr');
+  } finally {
+    await cleanup(provider, tempDir);
+  }
+});
+
+test('P1: исчерпание повторного пути — outside-model дважды → понятная русская ошибка', async () => {
+  const { provider, tempDir } = await makeProvider({
+    launcherEnv: { FAKE_AUTO_LANG: 'fr', FAKE_OUTSIDE_ALWAYS: '1' },
+  });
+  try {
+    await assert.rejects(
+      provider.transcribe({ audio: buildWav(3200), language: 'auto' }, new AbortController().signal),
+      (error) => {
+        assert.ok(error instanceof TinyAsrProviderError);
+        assert.equal(error.code, 'adapter');
+        assert.match(error.message, /fr/, 'сообщение называет детектированный язык');
+        assert.match(error.message, /выберите язык вручную|повторите диктовку/, 'сообщение русское и понятное');
+        return true;
+      });
+  } finally {
+    await cleanup(provider, tempDir);
+  }
+});
+
 test('украинский после русского — одно семейство en-ru-uk, адаптер не перезапускается', async () => {
   const modelManager = makeFakeManager();
   const { provider, launcher, tempDir } = await makeProvider({ modelManager });
