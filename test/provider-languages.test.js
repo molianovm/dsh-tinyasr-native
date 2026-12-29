@@ -34,6 +34,18 @@ import {
 
 // --- Фиктивный каталог/загрузчик для догрузки по требованию (паттерн #4) ----
 
+// --- info.name: шаблон метки официального пакета добавляет префикс
+// «Локальное распознавание {name}» (providerLocal), поэтому собственный
+// суффикс локации в имени провайдера — тавтология (issue #10).
+test('info.name: tinyasr без суффикса локации (префикс метки добавляет пакет)', async () => {
+  const { provider, tempDir } = await makeProvider();
+  try {
+    assert.equal(provider.info.name, 'tinyasr');
+  } finally {
+    await cleanup(provider, tempDir);
+  }
+});
+
 const sha256Hex = (data) => createHash('sha256').update(data).digest('hex');
 
 /** Фейковый «артефакт»: распакованное содержимое + gzip-контейнер. */
