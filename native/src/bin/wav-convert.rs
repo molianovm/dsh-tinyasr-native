@@ -5,8 +5,13 @@
 //! даунмикс до моно (усреднение каналов), линейная ресемплиция до 16 kHz,
 //! запись PCM16 LE. Используется скриптом подготовки фикстур test/fixtures.
 //!
+//! Разбор WAV-чанков общий с адаптером (tinyasr_adapter::wav::parse — lib-target
+//! крейта, finding S7 фикс-ревью): здесь парсер используется без ограничений
+//! формата (PCM16/float32, любое число каналов и частот).
+//!
 //! Запуск: wav-convert <input.wav> <output.wav>
 
+use tinyasr_adapter::wav;
 use std::path::Path;
 
 fn main() {
@@ -28,10 +33,23 @@ const TARGET_RATE: u32 = 16_000;
 
 fn convert(input: &Path, output: &Path) -> Result<(), String> {
     let bytes = std::fs::read(input).map_err(|e| format!("не удалось прочитать {}: {e}", input.display()))?;
-    let (fmt, samples) = parse_wav(&bytes)?;
+    let parsed = wav::parse(&bytes)?;
+    if parsed.channels == 0 {
+        return Err("каналов: 0".into());
+    }
+    let samples: Vec<f32> = match (parsed.format, parsed.bits) {
+        (1, 16) => wav::pcm16_to_f32(&parsed.data),
+        (3, 32) => parsed.data
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect(),
+        (f, b) => return Err(format!(
+            "поддерживаются только PCM16 (format=1, bits=16) и float32 (format=3, bits=32), \
+             получено format={f}, bits={b}")),
+    };
 
     // Даунмикс до моно.
-    let mono: Vec<f32> = match fmt.channels {
+    let mono: Vec<f32> = match parsed.channels {
         1 => samples.clone(),
         n => samples
             .chunks(n as usize)
@@ -40,10 +58,10 @@ fn convert(input: &Path, output: &Path) -> Result<(), String> {
     };
 
     // Линейная ресемплиция до 16 kHz (фикстуры FLEURS уже 16 kHz — преобразование только формата).
-    let resampled = if fmt.sample_rate == TARGET_RATE {
+    let resampled = if parsed.sample_rate == TARGET_RATE {
         mono
     } else {
-        resample_linear(&mono, fmt.sample_rate, TARGET_RATE)
+        resample_linear(&mono, parsed.sample_rate, TARGET_RATE)
     };
 
     // float32 [-1, 1] -> int16 (clamp).
@@ -60,63 +78,6 @@ fn convert(input: &Path, output: &Path) -> Result<(), String> {
         pcm16.len() as f64 / TARGET_RATE as f64
     );
     Ok(())
-}
-
-struct Fmt {
-    format: u16,
-    channels: u16,
-    sample_rate: u32,
-    bits: u16,
-}
-
-fn parse_wav(bytes: &[u8]) -> Result<(Fmt, Vec<f32>), String> {
-    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
-        return Err("не WAV (RIFF/WAVE)".into());
-    }
-    let mut pos = 12;
-    let mut fmt: Option<Fmt> = None;
-    let mut data: Option<(usize, usize)> = None; // (смещение, байт)
-    while pos + 8 <= bytes.len() {
-        let id = &bytes[pos..pos + 4];
-        let size = u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]]) as usize;
-        let body = pos + 8;
-        match id {
-            b"fmt " if size >= 16 => fmt = Some(Fmt {
-                format: u16::from_le_bytes([bytes[body], bytes[body + 1]]),
-                channels: u16::from_le_bytes([bytes[body + 2], bytes[body + 3]]),
-                sample_rate: u32::from_le_bytes([bytes[body + 4], bytes[body + 5], bytes[body + 6], bytes[body + 7]]),
-                bits: u16::from_le_bytes([bytes[body + 14], bytes[body + 15]]),
-            }),
-            b"data" => data = Some((body, size.min(bytes.len() - body))),
-            _ => {}
-        }
-        pos = body + size + (size % 2);
-    }
-    let fmt = fmt.ok_or_else(|| "нет чанка fmt".to_string())?;
-    let (off, size) = data.ok_or_else(|| "нет чанка data".to_string())?;
-    if fmt.channels == 0 {
-        return Err("каналов: 0".into());
-    }
-    let frames = match fmt.format {
-        1 if fmt.bits == 16 => (0..size / 2)
-            .map(|i| {
-                let v = i16::from_le_bytes([bytes[off + i * 2], bytes[off + i * 2 + 1]]);
-                f32::from(v) / 32768.0
-            })
-            .collect(),
-        3 if fmt.bits == 32 => (0..size / 4)
-            .map(|i| {
-                f32::from_le_bytes([
-                    bytes[off + i * 4],
-                    bytes[off + i * 4 + 1],
-                    bytes[off + i * 4 + 2],
-                    bytes[off + i * 4 + 3],
-                ])
-            })
-            .collect(),
-        other => return Err(format!("поддерживаются только PCM16 (format=1, bits=16) и float32 (format=3, bits=32), получено format={other}, bits={}", fmt.bits)),
-    };
-    Ok((fmt, frames))
 }
 
 fn resample_linear(input: &[f32], from: u32, to: u32) -> Vec<f32> {

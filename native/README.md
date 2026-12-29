@@ -76,7 +76,8 @@ tinyasr-adapter.exe transcribe --audio <wav> --model <en-ru-uk.tzf> --vad <siler
 ## Резидентный serve-режим (`serve`)
 
 ```
-tinyasr-adapter.exe serve --model <tzf> --vad <onnx> [--lang <код|auto> --lid <bin>] [--beam N] [--threads N]
+tinyasr-adapter.exe serve --model <tzf> --vad <onnx> [--lang <код|auto> --lid <bin>]
+    [--candidates <код,код,...>] [--beam N] [--threads N]
 ```
 
 Модель загружается **один раз** при старте; диктовки идут очередью по протоколу JSON-lines
@@ -91,7 +92,14 @@ tinyasr-adapter.exe serve --model <tzf> --vad <onnx> [--lang <код|auto> --lid
 ```
 
 - `audioPath` или `audioBase64` (WAV 16 kHz mono PCM16, Base64 содержимого файла);
+  ветка `audioBase64` зарезервирована протоколом: провайдер плагина передаёт аудио
+  файлом (`audioPath`), base64 остаётся для внешних консьюмеров протокола;
 - `lang` — переопределение языка для конкретной диктовки (иначе — значение из аргументов `--lang`);
+- `--candidates` — список кодов языков-кандидатов для tinylid (через запятую). Провайдер
+  плагина передаёт полный список из 75 кодов каталога (`models/catalog.js`), поэтому при
+  `--lang auto` tinylid определяет язык среди **всех** поддержанных tinyasr языков, а не
+  только языков загруженной модели. Без `--candidates` определение идёт среди языков
+  загруженной модели (ручной запуск).
 
 Ответ (успех):
 
@@ -99,16 +107,32 @@ tinyasr-adapter.exe serve --model <tzf> --vad <onnx> [--lang <код|auto> --lid
 {"id": "d1", "status": "ok", "text": "...", "audioSeconds": 1.0, "inferenceSeconds": 0.05, "language": "ru"}
 ```
 
+Ответ (язык вне загруженной модели — при `--lang auto` + `--candidates`; очередь не прерывается):
+
+```json
+{"id": "d4", "status": "outside-model", "language": "fr"}
+```
+
+Статус `outside-model` означает: tinylid определил язык записи, но загруженная модель его
+языков не покрывает. Провайдер плагина по этому ответу догружает семейство детектированного
+языка, перезапускает сессию и повторяет диктовку один раз с явным `lang` (см. «Известные
+ограничения» и README плагина).
+
 Ответ (ошибка диктовки — очередь не прерывается):
 
 ```json
 {"id": "d2", "status": "error", "error": "wav: ожидается моно (1 канал), получено каналов: 2"}
 ```
 
+`--beam` — ширина луча файлового распознавания (по умолчанию `tinyasr::DEFAULT_BEAM` = 4);
+провайдер плагина передаёт `--beam 4` явно в аргументах serve (спека: beam=4 — максимальное
+качество; на текст золотой фикстуры beam не влияет, только на скорость).
+
 ## wav-convert — конвертер фикстур
 
 ffmpeg в целевом окружении нет, поэтому конвертер свой (решение зафиксировано здесь и в
-`test\fixtures\README.md`): `native\src\bin\wav-convert.rs`.
+`test\fixtures\README.md`): `native\src\bin\wav-convert.rs`. Разбор WAV-чанков у адаптера
+и конвертера общий — lib-target крейта `tinyasr_adapter` (`native\src\lib.rs` + `wav.rs`).
 
 ```
 wav-convert.exe <input.wav> <output.wav>

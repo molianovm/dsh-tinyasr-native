@@ -5,6 +5,10 @@ edition = "2024"
 license = "MIT"
 description = "Нативный адаптер локального движка распознавания tinyasr: WAV 16 kHz mono PCM16 -> текст (CLI-разовый режим и резидентный serve)."
 
+[lib]
+name = "tinyasr_adapter"
+path = "src/lib.rs"
+
 [dependencies]
 # tinyasr (Apache-2.0) из закреплённой ревизии; каталог engine/ не коммитится (см. .gitignore и README).
 tinyasr = { path = "../engine/tinyasr" }

@@ -1,5 +1,19 @@
-//! Чтение WAV-фикстур: ровно тот формат, который отдаёт аудиотракт DSH —
-//! 16 kHz, mono, 16-bit PCM. Конвертация int16 -> float32 выполняется здесь (вход tinyasr — f32 в [-1, 1]).
+//! Чтение WAV: общий парсер чанков ([`parse`]) + каноническая валидация формата
+//! аудиотракта DSH ([`read`] / [`read_bytes`]): 16 kHz, mono, 16-bit PCM.
+//! Конвертация int16 -> float32 выполняется здесь (вход tinyasr — f32 в [-1, 1]).
+//!
+//! Парсер чанков общий с конвертером фикстур (`src/bin/wav-convert.rs`):
+//! он вызывает [`parse`] без ограничений формата (finding S7 фикс-ревью —
+//! раньше было два независимых парсера).
+
+/// Разобранный WAV: параметры формата и содержимое data-чанка (формат не проверяется).
+pub struct ParsedWav {
+    pub format: u16,
+    pub channels: u16,
+    pub sample_rate: u32,
+    pub bits: u16,
+    pub data: Vec<u8>,
+}
 
 /// Читает WAV-файл и возвращает монопольные отсчёты 16 kHz в диапазоне [-1, 1].
 /// Ошибка — строка с понятным сообщением (формат не подходит / файл повреждён).
@@ -13,7 +27,11 @@ pub fn read_bytes(bytes: &[u8]) -> Result<Vec<f32>, String> {
     decode(bytes)
 }
 
-fn decode(bytes: &[u8]) -> Result<Vec<f32>, String> {
+/// Общий обход чанков RIFF/WAVE: fmt и data (прочие чанки пропускаются; размер
+/// чанка дополняется до word-границы по спецификации RIFF). Формат НЕ валидируется —
+/// канонические требования проверяет [`read`] / [`read_bytes`], конвертер фикстур
+/// принимает любой формат.
+pub fn parse(bytes: &[u8]) -> Result<ParsedWav, String> {
     let mut r = Reader::new(bytes);
 
     if r.take4() != *b"RIFF" {
@@ -34,7 +52,7 @@ fn decode(bytes: &[u8]) -> Result<Vec<f32>, String> {
                 if size < 16 {
                     return Err("wav: fmt-чанк меньше 16 байт".into());
                 }
-                let f = Fmt {
+                fmt = Some(Fmt {
                     format: r.u16(),
                     channels: r.u16(),
                     sample_rate: r.u32(),
@@ -43,43 +61,54 @@ fn decode(bytes: &[u8]) -> Result<Vec<f32>, String> {
                         r.skip(2); // block align
                         r.u16()
                     },
-                };
-                r.skip(size.saturating_sub(16).min(r.left()));
-                fmt = Some(f);
+                });
+                r.skip_padded(size.saturating_sub(16));
             }
             b"data" => {
                 let n = size.min(r.left());
                 data = Some(r.take(n));
-                r.skip(size.saturating_sub(n));
+                r.skip_padded(size.saturating_sub(n));
             }
-            _ => r.skip(size.min(r.left())), // LIST/INFO и прочие чанки пропускаем
+            _ => r.skip_padded(size), // LIST/INFO и прочие чанки пропускаем
         }
     }
 
     let fmt = fmt.ok_or_else(|| "wav: нет чанка fmt".to_string())?;
     let data = data.ok_or_else(|| "wav: нет чанка data".to_string())?;
+    Ok(ParsedWav {
+        format: fmt.format,
+        channels: fmt.channels,
+        sample_rate: fmt.sample_rate,
+        bits: fmt.bits,
+        data,
+    })
+}
 
-    if fmt.format != 1 {
-        return Err(format!("wav: поддерживается только PCM (format=1), получено format={}", fmt.format));
+/// Канонический формат DSH: PCM16, mono, 16 kHz (иначе — понятная ошибка).
+fn decode(bytes: &[u8]) -> Result<Vec<f32>, String> {
+    let wav = parse(bytes)?;
+
+    if wav.format != 1 {
+        return Err(format!("wav: поддерживается только PCM (format=1), получено format={}", wav.format));
     }
-    if fmt.channels != 1 {
-        return Err(format!("wav: ожидается моно (1 канал), получено каналов: {}", fmt.channels));
+    if wav.channels != 1 {
+        return Err(format!("wav: ожидается моно (1 канал), получено каналов: {}", wav.channels));
     }
-    if fmt.sample_rate != 16_000 {
-        return Err(format!("wav: ожидается 16000 Hz, получено: {}", fmt.sample_rate));
+    if wav.sample_rate != 16_000 {
+        return Err(format!("wav: ожидается 16000 Hz, получено: {}", wav.sample_rate));
     }
-    if fmt.bits != 16 {
-        return Err(format!("wav: ожидается 16 бит, получено: {}", fmt.bits));
+    if wav.bits != 16 {
+        return Err(format!("wav: ожидается 16 бит, получено: {}", wav.bits));
     }
-    if data.len() % 2 != 0 {
+    if wav.data.len() % 2 != 0 {
         return Err("wav: чанк data не выровнен по 16 бит".into());
     }
 
-    Ok(pcm16_to_f32(&data))
+    Ok(pcm16_to_f32(&wav.data))
 }
 
-/// int16 LE -> f32 в [-1, 1].
-fn pcm16_to_f32(data: &[u8]) -> Vec<f32> {
+/// int16 LE -> f32 в [-1, 1] (общий с конвертером фикстур).
+pub fn pcm16_to_f32(data: &[u8]) -> Vec<f32> {
     data.chunks_exact(2)
         .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0)
         .collect()
@@ -112,6 +141,10 @@ impl<'a> Reader<'a> {
     }
     fn skip(&mut self, n: usize) {
         self.pos = (self.pos + n).min(self.b.len());
+    }
+    /// Пропустить чанк с выравниванием до word-границы (нечётный размер + паддинг-байт).
+    fn skip_padded(&mut self, n: usize) {
+        self.skip(n + n % 2);
     }
     fn take4(&mut self) -> [u8; 4] {
         let mut t = [0u8; 4];

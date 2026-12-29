@@ -8,10 +8,10 @@
 //! Clean-room: код не скопирован из GPL-плагинов dsh-tinyasr; используется публичный Rust API
 //! tinyasr (Apache-2.0) из закреплённой ревизии. Атрибуция — README.md и NOTICE.
 
-mod wav;
-
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+// Общий WAV-модуль крейта (lib-target tinyasr_adapter, finding S7 фикс-ревью).
+use tinyasr_adapter::wav;
 
 /// Структура результата диктовки (контракт для плагина и тестов).
 struct ResultJson {
@@ -42,6 +42,7 @@ fn fail(msg: &str) -> i32 {
 }
 
 /// Общие настройки запуска (единые для обоих режимов).
+#[derive(Clone)]
 struct Settings {
     model: PathBuf,
     vad: PathBuf,
@@ -49,6 +50,10 @@ struct Settings {
     lid: Option<PathBuf>,
     beam: usize,
     threads: usize,
+    /// Коды языков-кандидатов для определения tinylid (`--candidates`, провайдер
+    /// передаёт полный список из 75 кодов каталога; P1 фикс-ревью). Пустой список —
+    /// определение среди языков загруженной модели (ручной запуск без --candidates).
+    candidates: Vec<String>,
 }
 
 fn parse_settings(args: &[String], need_audio: bool) -> Result<(Settings, Option<PathBuf>), String> {
@@ -58,6 +63,7 @@ fn parse_settings(args: &[String], need_audio: bool) -> Result<(Settings, Option
     let mut lid: Option<PathBuf> = None;
     let mut beam: Option<usize> = None;
     let mut threads: Option<usize> = None;
+    let mut candidates: Vec<String> = Vec::new();
     let mut _audio: Option<PathBuf> = None;
 
     let mut i = 0;
@@ -74,6 +80,11 @@ fn parse_settings(args: &[String], need_audio: bool) -> Result<(Settings, Option
             "--lid" => lid = Some(PathBuf::from(value("--lid")?)),
             "--beam" => beam = Some(value("--beam")?.parse().map_err(|_| "--beam: ожидалось число")?),
             "--threads" => threads = Some(value("--threads")?.parse().map_err(|_| "--threads: ожидалось число")?),
+            "--candidates" => candidates = value("--candidates")?
+                .split(',')
+                .map(|c| c.trim().to_lowercase())
+                .filter(|c| !c.is_empty())
+                .collect(),
             "--audio" if need_audio => _audio = Some(PathBuf::from(value("--audio")?)),
             other => return Err(format!("неизвестный аргумент: {other}")),
         }
@@ -94,6 +105,7 @@ fn parse_settings(args: &[String], need_audio: bool) -> Result<(Settings, Option
         lid,
         beam: beam.unwrap_or(tinyasr::DEFAULT_BEAM),
         threads: threads.unwrap_or(1),
+        candidates,
     }, _audio))
 }
 
@@ -106,22 +118,56 @@ fn load_models(s: &Settings) -> Result<tinyasr::Models, String> {
     Ok(models)
 }
 
-/// Определяет язык через tinylid среди языков, которые знает модель.
-fn detect_lang(models: &tinyasr::Models, s: &Settings, audio: &[f32]) -> Result<String, String> {
+/// Результат автоопределения языка: язык, покрытый загруженной моделью, или язык
+/// ВНЕ модели (P1 фикс-ревью: провайдер догружает семейство и повторяет диктовку).
+enum AutoLang {
+    Known(String),
+    OutsideModel(String),
+}
+
+/// Определяет язык через tinylid. Кандидаты: `--candidates` (полный список от
+/// провайдера — 75 кодов каталога, P1) либо, если не передан, языки загруженной
+/// модели. Если детектированный язык НЕ входит в загруженную модель —
+/// `OutsideModel` (serve отвечает статусом outside-model вместо текста).
+fn detect_lang(models: &tinyasr::Models, s: &Settings, audio: &[f32]) -> Result<AutoLang, String> {
     let lid_path = s.lid.as_ref().ok_or_else(|| "--lang auto требует --lid (файл tinylid.bin)".to_string())?;
     let mut lid = tinyasr::lid::Model::from_file(lid_path).map_err(|e| format!("tinylid: {e}"))?;
     let vad_bytes = std::fs::read(&s.vad).map_err(|e| format!("vad: не удалось прочитать: {e}"))?;
     lid.set_vad(&vad_bytes).map_err(|e| format!("tinylid: {e}"))?;
-    let candidates = models.langs();
-    lid.detect(audio, &candidates)
+    let model_langs = models.langs();
+    let candidates: Vec<&str> = if s.candidates.is_empty() {
+        model_langs.clone()
+    } else {
+        s.candidates.iter().map(String::as_str).collect()
+    };
+    let detected = lid.detect(audio, &candidates)
         .map(|(lang, _p)| lang)
-        .ok_or_else(|| "определение языка: не удалось определить язык записи".to_string())
+        .ok_or_else(|| "определение языка: не удалось определить язык записи".to_string())?;
+    if model_langs.contains(&detected.as_str()) {
+        Ok(AutoLang::Known(detected))
+    } else {
+        Ok(AutoLang::OutsideModel(detected))
+    }
+}
+
+/// Результат распознавания: текст с метриками либо детектированный язык вне
+/// загруженной модели (P1: serve-ответ status=outside-model).
+enum TranscribeOutcome {
+    Ok(ResultJson),
+    OutsideModel(String),
 }
 
 /// Распознаёт запись и возвращает результат с метриками. `inferenceSeconds` — только время
 /// инференса (загрузка моделей в метрику не входит).
-fn transcribe_audio(models: &tinyasr::Models, s: &Settings, audio: &[f32]) -> Result<ResultJson, String> {
-    let lang = if s.lang == "auto" { detect_lang(models, s, audio)? } else { s.lang.clone() };
+fn transcribe_audio(models: &tinyasr::Models, s: &Settings, audio: &[f32]) -> Result<TranscribeOutcome, String> {
+    let lang = if s.lang == "auto" {
+        match detect_lang(models, s, audio)? {
+            AutoLang::Known(l) => l,
+            AutoLang::OutsideModel(l) => return Ok(TranscribeOutcome::OutsideModel(l)),
+        }
+    } else {
+        s.lang.clone()
+    };
 
     let start = Instant::now();
     let mut t = tinyasr::Transcription::new(models, &lang, s.beam).map_err(|e| format!("распознавание: {e}"))?;
@@ -138,12 +184,12 @@ fn transcribe_audio(models: &tinyasr::Models, s: &Settings, audio: &[f32]) -> Re
     }
     let inference_seconds = start.elapsed().as_secs_f64();
 
-    Ok(ResultJson {
+    Ok(TranscribeOutcome::Ok(ResultJson {
         text,
         audio_seconds: audio.len() as f64 / tinyasr::SAMPLE_RATE as f64,
         inference_seconds,
         language: lang,
-    })
+    }))
 }
 
 fn result_to_json(r: &ResultJson) -> serde_json::Value {
@@ -173,10 +219,13 @@ fn transcribe_cmd(args: &[String]) -> i32 {
         Err(e) => return fail(&e),
     };
     match transcribe_audio(&models, &s, &audio) {
-        Ok(r) => {
+        Ok(TranscribeOutcome::Ok(r)) => {
             println!("{}", result_to_json(&r));
             0
         }
+        Ok(TranscribeOutcome::OutsideModel(l)) => fail(&format!(
+            "определён язык «{l}», который не входит в языки загруженной модели; \
+             укажите --lang явно или загрузите модель этого языка")),
         Err(e) => fail(&e),
     }
 }
@@ -185,8 +234,11 @@ fn transcribe_cmd(args: &[String]) -> i32 {
 ///
 /// Запрос:   {"id": "...", "audioPath": "...wav"} или {"id": "...", "audioBase64": "..."},
 ///           опционально {"lang": "ru|en|...|auto"}.
-/// Ответ:    {"id": "...", "status": "ok"|"error", "text": "...", "audioSeconds": n,
-///            "inferenceSeconds": n, "language": "...", "error": "..."}
+/// Ответ:    {"id": "...", "status": "ok"|"error"|"outside-model", "text": "...",
+///            "audioSeconds": n, "inferenceSeconds": n, "language": "...", "error": "..."}.
+/// `outside-model` (P1 фикс-ревью): при --lang auto и --candidates tinylid определил
+///   язык вне загруженной модели — вместо текста {"status": "outside-model",
+///   "language": "<код>"}; провайдер догружает семейство языка и повторяет диктовку.
 fn serve_cmd(args: &[String]) -> i32 {
     let (s, _) = match parse_settings(args, false) {
         Ok(s) => s,
@@ -244,34 +296,27 @@ fn serve_one(models: &tinyasr::Models, base: &Settings, req: &serde_json::Value)
         return err("запрос: нужен audioPath или audioBase64".into());
     };
 
-    let s = Settings {
-        lang: req
-            .get("lang")
-            .and_then(|v| v.as_str())
-            .map(|l| l.to_lowercase())
-            .unwrap_or_else(|| base.lang.clone()),
-        ..mark(base)
-    };
+    // Настройки диктовки: копия базовых с переопределением lang из запроса
+    // (Settings: Clone — finding S6 фикс-ревью; раньше здесь был дублирующий
+    // fn mark() с противоречивым doc-комментарием про поля audio, которых в
+    // Settings нет).
+    let mut s = base.clone();
+    if let Some(l) = req.get("lang").and_then(|v| v.as_str()) {
+        s.lang = l.to_lowercase();
+    }
     match transcribe_audio(models, &s, &audio) {
-        Ok(r) => {
+        Ok(TranscribeOutcome::Ok(r)) => {
             let mut v = result_to_json(&r);
             v["id"] = id;
             v["status"] = serde_json::Value::String("ok".into());
             v
         }
+        Ok(TranscribeOutcome::OutsideModel(l)) => serde_json::json!({
+            "id": id,
+            "status": "outside-model",
+            "language": l,
+        }),
         Err(e) => err(e),
-    }
-}
-
-/// Копия настроек без полей audio (Settings не Copy из-за PathBuf, но нам нужна только lang-замена).
-fn mark(s: &Settings) -> Settings {
-    Settings {
-        model: s.model.clone(),
-        vad: s.vad.clone(),
-        lang: s.lang.clone(),
-        lid: s.lid.clone(),
-        beam: s.beam,
-        threads: s.threads,
     }
 }
 
