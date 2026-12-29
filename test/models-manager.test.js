@@ -4,12 +4,16 @@
  * Инъекции: `fetcher` (фейковый загрузчик вместо сети), `catalog` (маленький
  * каталог с фейковыми .gz через zlib.gzipSync), `cacheRoot` (временная папка).
  * Реальной сети и реального каталога тесты не касаются.
+ *
+ * Тикет #7: детерминированный cleanup временных каталогов (`rmrf` с повтором на
+ * транзиентных ошибках Windows — ENOTEMPTY/EBUSY гонка с антивирусом/индексатором);
+ * шов — сама функция-хелпер с инъекцией `rmImpl` (по образцу инъекций менеджера).
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -388,4 +392,52 @@ test('модуль и конструктор без побочных эффек�
   const probe = await manager.inspect('en-ru-uk');
   assert.equal(probe.cached, false);
   assert.ok(!existsSync(cacheRoot), 'inspect/конструктор не создают каталоги');
+});
+
+// --- Тикет #7: детерминированный cleanup временных каталогов (шов: rmrf) -----------
+
+/** Фейковый rm: первые `failTimes` вызовов падают с кодом `code`, дальше — настоящий rm. */
+function flakyRm(failTimes, code = 'ENOTEMPTY') {
+  let calls = 0;
+  const rmImpl = async (path, options) => {
+    calls += 1;
+    if (calls <= failTimes) throw Object.assign(new Error(`_cleanup_${code}: ${path}`), { code });
+    return rm(path, options);
+  };
+  return { rmImpl, calls: () => calls };
+}
+
+test('cleanup: rmrf повторяет транзиентный ENOTEMPTY и в итоге удаляет каталог', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'tinyasr-t7-cleanup-'));
+  await mkdir(join(dir, 'en-ru-uk'), { recursive: true });
+  await writeFile(join(dir, 'en-ru-uk', 'en-ru-uk.tzf'), 'x');
+  await writeFile(join(dir, 'manifest.json'), '{}');
+
+  const { rmImpl, calls } = flakyRm(2);
+  await rmrf(dir, { rmImpl, maxRetries: 5, retryDelay: 1 });
+
+  assert.equal(calls(), 3, 'два ENOTEMPTY + один успешный вызов');
+  assert.ok(!existsSync(dir), 'каталог удалён целиком');
+});
+
+test('cleanup: rmrf не ретраит нетранзиентные ошибки — падает сразу', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'tinyasr-t7-cleanup-'));
+  const { rmImpl, calls } = flakyRm(Number.POSITIVE_INFINITY, 'EACCES');
+  await assert.rejects(
+    () => rmrf(dir, { rmImpl, maxRetries: 5, retryDelay: 1 }),
+    (error) => error.code === 'EACCES',
+  );
+  assert.equal(calls(), 1, 'нетранзиентная ошибка — без повторов');
+  await rm(dir, { recursive: true, force: true });
+});
+
+test('cleanup: rmrf сдаётся после maxRetries и пробрасывает ошибку', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'tinyasr-t7-cleanup-'));
+  const { rmImpl, calls } = flakyRm(Number.POSITIVE_INFINITY); // ENOTEMPTY вечно
+  await assert.rejects(
+    () => rmrf(dir, { rmImpl, maxRetries: 3, retryDelay: 1 }),
+    (error) => error.code === 'ENOTEMPTY',
+  );
+  assert.equal(calls(), 4, 'первый вызов + 3 повтора');
+  await rm(dir, { recursive: true, force: true });
 });
