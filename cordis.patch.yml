@@ -1,0 +1,8 @@
+# dsh-tinyasr-voice — локальный голосовой ввод через tinyasr.
+# Host-only плагин: регистрирует провайдера распознавания `tinyasr-voice`
+# в штатном реестре `speechToText`; клиентская часть не нужна — работает
+# штатный UI голосового ввода DSH. Официальный бандл voice-input не патчится.
+- insert:
+    - id: tinyasr-voice
+      name: dsh-tinyasr-voice
+      config: {}
