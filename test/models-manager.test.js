@@ -70,8 +70,33 @@ function makeFetcher(routes) {
 
 async function tempCacheRoot(t) {
   const dir = await mkdtemp(join(tmpdir(), 'tinyasr-t4-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(() => rmrf(dir));
   return dir;
+}
+
+/** Транзиентные ошибки ФС Windows, при которых cleanup осмысленно повторять. */
+const RETRYABLE_RM_CODES = new Set(['ENOTEMPTY', 'EBUSY', 'EPERM', 'ENOTDIR']);
+
+/**
+ * Детерминированный cleanup временного каталога (тикет #7): `fs.rm` с
+ * recursive+force и повтором на транзиентных ошибках (ENOTEMPTY/EBUSY — гонка
+ * удаления с антивирусом/индексатором и с отложенным освобождением хендлов).
+ * Всего попыток: 1 + maxRetries; нетранзиентная ошибка пробрасывается сразу.
+ * @param dir - каталог на удаление.
+ * @param options.rmImpl - реализация rm (инъекция для тестов; по умолчанию fs.rm).
+ * @param options.maxRetries - число повторов (по умолчанию 10).
+ * @param options.retryDelay - пауза между попытками, мс (по умолчанию 25).
+ */
+async function rmrf(dir, { rmImpl = rm, maxRetries = 10, retryDelay = 25 } = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rmImpl(dir, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (!RETRYABLE_RM_CODES.has(error?.code) || attempt >= maxRetries) throw error;
+      await new Promise((resolve) => setTimeout(resolve, retryDelay));
+    }
+  }
 }
 
 test('успешная загрузка: скачивание + распаковка + манифест, .gz не хранится', async (t) => {
