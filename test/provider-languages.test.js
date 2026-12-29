@@ -19,7 +19,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -324,6 +324,38 @@ test('догрузка дедуплицируется: две параллель
     await cleanup(provider, tempDir);
     await rm(cacheRoot, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------
+// Опциональный сетевой smoke догрузки по требованию: TINYASR_ONDEMAND_SMOKE=1.
+// В дефолтный прогон НЕ входит (корпоративный TLS-перехват; реальные загрузки
+// в юнит-тестах запрещены). Требует доступ к huggingface.co; качает ОДНО
+// семейство (~32 МиБ) в настоящий кэш %USERPROFILE%\.dsh\speech-to-text\tinyasr\models.
+// ---------------------------------------------------------------------------
+
+const ONDEMAND_SMOKE = process.env.TINYASR_ONDEMAND_SMOKE === '1';
+
+test('e2e: догрузка семейства de/fr по требованию (TINYASR_ONDEMAND_SMOKE=1)', { skip: !ONDEMAND_SMOKE }, async () => {
+  // Настоящий менеджер моделей: настоящий каталог и кэш, реальная сеть.
+  const manager = createModelManager();
+  const before = await manager.inspect('fr-de');
+  console.log(`[smoke] кэш fr-de до: cached=${before.cached}${before.reason === undefined ? '' : ` (${before.reason})`}`);
+
+  const startedAt = Date.now();
+  const res = await manager.ensureLanguage('de'); // de → семейство fr-de
+  const elapsedSeconds = (Date.now() - startedAt) / 1000;
+  assert.equal(res.id, 'fr-de', 'немецкий → семейство fr-de');
+  assert.equal(res.manifest.source.file, 'fr-de.tzf.gz');
+  const info = await stat(res.path);
+  console.log(`[smoke] семейство fr-de (язык de): fromCache=${res.fromCache}, за ${elapsedSeconds.toFixed(1)} с`);
+  console.log(`[smoke] распакованный файл: ${res.path} — ${info.size} байт`);
+  console.log(`[smoke] манифест: file=${res.manifest.file}, sha256=${res.manifest.sha256}, size=${res.manifest.size}, revision=${res.manifest.revision}, source=${res.manifest.source.file} (${res.manifest.source.size} байт, sha256=${res.manifest.source.sha256.slice(0, 16)}…)`);
+
+  // Повтор на том же семействе (второй язык fr) — из кэша, без сети.
+  const again = await manager.ensureLanguage('fr');
+  assert.equal(again.fromCache, true, 'второй язык семейства — из кэша');
+  assert.equal(again.path, res.path);
+  console.log('[smoke] повтор (fr, то же семейство): fromCache=true — кэш переиспользован');
 });
 
 // ---------------------------------------------------------------------------
