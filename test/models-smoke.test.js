@@ -18,7 +18,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { createModelManager, defaultCacheRoot, ModelManagerError } from '../models/manager.js';
-import { DEFAULT_FIRST_KIT, assetById, extractedFileName } from '../models/catalog.js';
+import { assetById, extractedFileName } from '../models/catalog.js';
 
 const SMOKE = process.env.TINYASR_SMOKE === '1';
 
@@ -34,11 +34,13 @@ test('smoke: первый комплект с реального HuggingFace (TI
   console.log(`[smoke] revision  = ${manager.revision}`);
 
   const kit = await manager.prepareDefaults();
-  assert.deepEqual(Object.keys(kit), [...DEFAULT_FIRST_KIT]);
+  // Ролевой объект {model, vad, lid} (finding S13): роли первого комплекта.
+  const roleIds = { model: 'en-ru-uk', vad: 'silero-vad', lid: 'tinylid' };
+  assert.deepEqual(Object.keys(kit).sort(), ['lid', 'model', 'vad']);
   const firstRunFetches = fetches;
 
-  for (const id of Object.keys(kit)) {
-    const artifact = kit[id];
+  for (const [role, id] of Object.entries(roleIds)) {
+    const artifact = kit[role];
     const asset = assetById(id);
     const dir = join(manager.cacheRoot, id);
     const extracted = extractedFileName(asset.sourceFile);
@@ -62,7 +64,7 @@ test('smoke: первый комплект с реального HuggingFace (TI
   // Повторный прогон — всё из кэша, ноль новых загрузок.
   const kit2 = await manager.prepareDefaults();
   assert.equal(fetches, firstRunFetches, 'повторный prepareDefaults не скачивает');
-  for (const id of Object.keys(kit2)) assert.equal(kit2[id].fromCache, true, `${id}: из кэша`);
+  for (const role of ['model', 'vad', 'lid']) assert.equal(kit2[role].fromCache, true, `${role}: из кэша`);
 
   console.log(`[smoke] загрузок за первый прогон: ${firstRunFetches}; кэш: ${manager.cacheRoot}`);
 });

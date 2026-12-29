@@ -73,7 +73,8 @@ export function makeFakeManager(overrides = {}) {
     async prepareDefaults({ signal } = {}) {
       calls.push({ method: 'prepareDefaults' });
       signal?.throwIfAborted();
-      return { ...kit };
+      // Ролевой ответ менеджера (finding S13): { model, vad, lid }.
+      return { model: kit['en-ru-uk'], vad: kit['silero-vad'], lid: kit.tinylid };
     },
     async inspect() { return { cached: true }; },
     ...overrides,

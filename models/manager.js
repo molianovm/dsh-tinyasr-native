@@ -349,11 +349,15 @@ export function createModelManager(options = {}) {
   /**
    * Первый комплект одной операцией: `en-ru-uk` + `tinylid` + `silero-vad`
    * (кнопка «Скачать и подготовить» / первая русская диктовка).
-   * @returns объект `{ [id]: { id, path, manifest, fromCache } }` в порядке комплекта.
+   * @returns ролевой объект `{ model, vad, lid }`: `model` — семейство en-ru-uk,
+   *   `vad` — Silero VAD, `lid` — tinylid; каждый — `{ id, path, manifest, fromCache }`.
+   *   Роли (а не ключи семейства) — контракт для провайдера: он не хардкодит id
+   *   модели первого комплекта (finding S13 фикс-ревью).
    */
   async function prepareDefaults({ signal } = {}) {
     const results = await Promise.all(DEFAULT_FIRST_KIT.map((id) => ensureArtifact(id, { signal })));
-    return Object.fromEntries(DEFAULT_FIRST_KIT.map((id, index) => [id, results[index]]));
+    const byId = Object.fromEntries(DEFAULT_FIRST_KIT.map((id, index) => [id, results[index]]));
+    return { model: byId['en-ru-uk'], vad: byId['silero-vad'], lid: byId.tinylid };
   }
 
   /**

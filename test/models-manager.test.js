@@ -339,20 +339,25 @@ test('prepareDefaults: первый комплект (en-ru-uk + tinylid + siler
 
   const kit = await manager.prepareDefaults();
 
-  assert.deepEqual(Object.keys(kit), ['en-ru-uk', 'tinylid', 'silero-vad'], 'порядок комплекта');
+  // Ролевой объект {model, vad, lid} (finding S13 фикс-ревью): провайдер
+  // не хардкодит ключи семейства — роли приходят от менеджера.
+  assert.deepEqual(Object.keys(kit).sort(), ['lid', 'model', 'vad'], 'Ролевой объект {model, vad, lid}');
   assert.equal(calls.length, 3, 'три файла одной операцией');
-  for (const id of Object.keys(kit)) {
-    assert.equal(kit[id].fromCache, false);
-    assert.ok(existsSync(kit[id].path), `${id}: распакованный файл на месте`);
+  for (const role of ['model', 'vad', 'lid']) {
+    assert.equal(kit[role].fromCache, false);
+    assert.ok(existsSync(kit[role].path), `${role}: распакованный файл на месте`);
   }
-  assert.deepEqual(await readFile(kit['en-ru-uk'].path), assets.enRuUk.payload);
-  assert.deepEqual(await readFile(kit.tinylid.path), assets.tinylid.payload);
-  assert.deepEqual(await readFile(kit['silero-vad'].path), assets.silero.payload);
+  assert.equal(kit.model.id, 'en-ru-uk');
+  assert.equal(kit.vad.id, 'silero-vad');
+  assert.equal(kit.lid.id, 'tinylid');
+  assert.deepEqual(await readFile(kit.model.path), assets.enRuUk.payload);
+  assert.deepEqual(await readFile(kit.vad.path), assets.silero.payload);
+  assert.deepEqual(await readFile(kit.lid.path), assets.tinylid.payload);
 
   // Повторный prepareDefaults — всё из кэша, ноль загрузок.
   const again = await manager.prepareDefaults();
   assert.equal(calls.length, 3, 'повтор не скачивает');
-  for (const id of Object.keys(again)) assert.equal(again[id].fromCache, true);
+  for (const role of ['model', 'vad', 'lid']) assert.equal(again[role].fromCache, true);
 });
 
 test('дедупликация: параллельные ensure одного артефакта → одно скачивание', async (t) => {

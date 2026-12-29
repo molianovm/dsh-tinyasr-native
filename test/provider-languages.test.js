@@ -133,6 +133,35 @@ test('ручной выбор языка переопределяет «Авто
   }
 });
 
+test('связка S13: «Авто» потребляет ролевой ответ менеджера prepareDefaults ({model, vad, lid})', async () => {
+  // Роли с РАЗЛИЧИМЫМИ путями: провайдер обязан взять пути именно из ролей
+  // ответа менеджера, а не из захардкоженного ключа семейства.
+  const roles = {
+    model: { id: 'en-ru-uk', path: 'C:\\fake-cache\\role-model.tzf', manifest: {}, fromCache: true },
+    vad: { id: 'silero-vad', path: 'C:\\fake-cache\\role-vad.onnx', manifest: {}, fromCache: true },
+    lid: { id: 'tinylid', path: 'C:\\fake-cache\\role-lid.bin', manifest: {}, fromCache: true },
+  };
+  const modelManager = makeFakeManager({
+    async prepareDefaults({ signal } = {}) {
+      modelManager.calls.push({ method: 'prepareDefaults' });
+      signal?.throwIfAborted();
+      return { ...roles };
+    },
+  });
+  const { provider, launcher, tempDir } = await makeProvider({ modelManager });
+  try {
+    await provider.transcribe({ audio: buildWav(3200), language: 'auto' }, new AbortController().signal);
+    assert.equal(launcher.launches.length, 1);
+    const args = launcher.launches[0].args;
+    const flag = (name) => args[args.indexOf(name) + 1];
+    assert.equal(flag('--model'), roles.model.path, '--model = роль model из ответа менеджера');
+    assert.equal(flag('--vad'), roles.vad.path, '--vad = роль vad из ответа менеджера');
+    assert.equal(flag('--lid'), roles.lid.path, '--lid = роль lid из ответа менеджера');
+  } finally {
+    await cleanup(provider, tempDir);
+  }
+});
+
 test('украинский после русского — одно семейство en-ru-uk, адаптер не перезапускается', async () => {
   const modelManager = makeFakeManager();
   const { provider, launcher, tempDir } = await makeProvider({ modelManager });
