@@ -17,38 +17,22 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { apply, wavDurationSeconds, PROVIDER_ID, LANGUAGES } from '../index.js';
+import { apply, PROVIDER_ID, LANGUAGES } from '../index.js';
+import { wavDurationSeconds } from '../lib/wav.js';
 import { createTinyAsrProvider, TinyAsrProviderError, resolveAdapterBinary, binaryMissingMessage, BINARY_ENV_VAR } from '../lib/tinyasr-provider.js';
 import { supportedLanguages } from '../models/catalog.js';
 import { ModelManagerError } from '../models/manager.js';
+// Общий harness контракт-тестов провайдера (finding S5 фикс-ревью):
+// buildWav/makeFakeManager/makeFakeLauncher/readRequests/makeProvider.
+import {
+  buildWav, makeFakeManager, makeFakeLauncher, readRequests, makeProvider,
+} from './lib/provider-harness.mjs';
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
-const FAKE_ADAPTER = join(TEST_DIR, 'lib', 'fake-adapter.mjs');
-
-/** Канонический WAV 16 kHz mono PCM16 с 44-байтовым заголовком (правила validateWave из DSH). */
-export function buildWav(dataBytes) {
-  const header = Buffer.alloc(44);
-  header.write('RIFF', 0);
-  header.writeUInt32LE(36 + dataBytes, 4);
-  header.write('WAVE', 8);
-  header.write('fmt ', 12);
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20);
-  header.writeUInt16LE(1, 22);
-  header.writeUInt32LE(16000, 24);
-  header.writeUInt32LE(32000, 28);
-  header.writeUInt16LE(2, 32);
-  header.writeUInt16LE(16, 34);
-  header.write('data', 36);
-  header.writeUInt32LE(dataBytes, 40);
-  const pcm = Buffer.alloc(dataBytes, 0x7f);
-  return new Uint8Array(Buffer.concat([header, pcm]));
-}
 
 /** Фиктивный Host-контекст: реестр speechToText с правилами официального register(). */
 export function makeFakeCtx() {
@@ -73,81 +57,6 @@ export function makeFakeCtx() {
       },
     },
   };
-}
-
-/** Фиктивный менеджер моделей: все пути фиктивны, сеть не трогается. */
-export function makeFakeManager(overrides = {}) {
-  const kit = {
-    'en-ru-uk': { id: 'en-ru-uk', path: 'C:\\fake-cache\\en-ru-uk\\en-ru-uk.tzf', manifest: {}, fromCache: true },
-    'tinylid': { id: 'tinylid', path: 'C:\\fake-cache\\tinylid\\tinylid.bin', manifest: {}, fromCache: true },
-    'silero-vad': { id: 'silero-vad', path: 'C:\\fake-cache\\silero-vad\\silero_vad.onnx', manifest: {}, fromCache: true },
-  };
-  const calls = [];
-  return {
-    calls,
-    kit,
-    async ensureLanguage(language, { signal } = {}) {
-      calls.push({ method: 'ensureLanguage', language });
-      signal?.throwIfAborted();
-      return kit['en-ru-uk'];
-    },
-    async ensureArtifact(id, { signal } = {}) {
-      calls.push({ method: 'ensureArtifact', id });
-      signal?.throwIfAborted();
-      const asset = kit[id];
-      if (asset === undefined) throw new ModelManagerError('not-found', id, `Неизвестная модель tinyasr: «${id}».`);
-      return asset;
-    },
-    async prepareDefaults({ signal } = {}) {
-      calls.push({ method: 'prepareDefaults' });
-      signal?.throwIfAborted();
-      return { ...kit };
-    },
-    async inspect() { return { cached: true }; },
-    ...overrides,
-  };
-}
-
-/**
- * Фиктивный запускатель адаптера: вместо tinyasr-adapter.exe исполняет
- * test/lib/fake-adapter.mjs тем же интерпретатором Node. Собирает аргументы
- * запуска и держит ссылку на процесс для проверок (убийство при отмене).
- */
-export function makeFakeLauncher(env = {}) {
-  const launches = [];
-  return {
-    launches,
-    async launch({ binaryPath, args }) {
-      const dir = await mkdtemp(join(tmpdir(), 'tinyasr-fake-'));
-      const logPath = join(dir, 'requests.log');
-      const proc = spawn(process.execPath, [FAKE_ADAPTER, ...args], {
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, FAKE_LOG: logPath, ...env },
-      });
-      const record = { binaryPath, args, proc, logPath, dir };
-      launches.push(record);
-      return proc;
-    },
-  };
-}
-
-/** Прочитать запросы, которые фиктивный адаптер принял по Protokol-логу. */
-async function readRequests(logPath) {
-  const text = await readFile(logPath, 'utf8');
-  return text.split('\n').filter((line) => line.trim().length > 0).map((line) => JSON.parse(line));
-}
-
-async function makeProvider(overrides = {}) {
-  const launcher = overrides.launcher ?? makeFakeLauncher(overrides.launcherEnv ?? {});
-  const tempDir = overrides.tempDir ?? await mkdtemp(join(tmpdir(), 'tinyasr-tmp-'));
-  const provider = createTinyAsrProvider({
-    modelManager: overrides.modelManager ?? makeFakeManager(),
-    binaryPath: overrides.binaryPath ?? process.execPath,
-    launchAdapter: launcher.launch,
-    tempDir,
-    ...overrides.providerOptions,
-  });
-  return { provider, launcher, tempDir };
 }
 
 /** Ждать выполнения условия (асинхронные события процесса/состояния). */

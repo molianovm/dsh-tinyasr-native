@@ -26,9 +26,6 @@ export const PROVIDER_ID = 'tinyasr-voice';
  */
 export { PROVIDER_LANGUAGES as LANGUAGES } from './lib/tinyasr-provider.js';
 
-/** Каноническая проверка WAV DSH (вынесена в lib/wav.js; реэкспорт для совместимости). */
-export { wavDurationSeconds } from './lib/wav.js';
-
 /**
  * Точка входа плагина: регистрация провайдера на время жизни fiber.
  * @param ctx - Host-контекст с сервисом `speechToText`.
