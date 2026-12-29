@@ -59,7 +59,7 @@ node --test "test/provider-*.js" "test/models-*.js" "test/popup-scheme*.test.js"
 # первый комплект моделей с реального HuggingFace (~40 МиБ):
 $env:TINYASR_SMOKE = '1'; node --test test/models-smoke.test.js
 
-# e2e догрузка семейства de/fr по требованию (реальная сеть):
+# e2e догрузка семейства fr-de по требованию (реальная сеть):
 $env:TINYASR_ONDEMAND_SMOKE = '1'; node --test test/provider-languages.test.js
 
 # e2e русской диктовки через собранный адаптер (нужен прогретый кэш моделей):
