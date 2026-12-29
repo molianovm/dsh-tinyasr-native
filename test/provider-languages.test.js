@@ -274,6 +274,59 @@ test('неизвестный код языка → ошибка not-found с р�
 });
 
 // ---------------------------------------------------------------------------
+// Шов 3 (#6): догрузка по требованию — дедупликация и переиспользование кэша.
+// Настоящий менеджер моделей + инъекции fetcher/catalog/cacheRoot (реальной
+// сети нет — корпоративный TLS-перехват), фиктивный адаптер — маршрутизация.
+// ---------------------------------------------------------------------------
+
+test('догрузка дедуплицируется: две параллельные диктовки нового языка — одно скачивание', async () => {
+  const { catalog, assets } = makeFixture();
+  const cacheRoot = await mkdtemp(join(tmpdir(), 'tinyasr-t6-cache-'));
+  const gzByUrl = new Map([
+    [assetUrl(catalog, assets.frDe), assets.frDe.gz],
+    [assetUrl(catalog, assets.tinylid), assets.tinylid.gz],
+    [assetUrl(catalog, assets.silero), assets.silero.gz],
+  ]);
+  const downloads = new Map();
+  const fetcher = async (url) => {
+    downloads.set(url, (downloads.get(url) ?? 0) + 1);
+    await new Promise((resolve) => setTimeout(resolve, 20)); // окно гонки
+    const body = gzByUrl.get(url);
+    if (body === undefined) return { ok: false, status: 404, body: Readable.from([]) };
+    return { ok: true, status: 200, body: Readable.from([body]) };
+  };
+  const manager = createModelManager({ cacheRoot, fetcher, catalog });
+  const { provider, launcher, tempDir } = await makeProvider({ modelManager: manager });
+  try {
+    const count = (asset) => downloads.get(assetUrl(catalog, asset)) ?? 0;
+    // Две параллельные диктовки на немецком (семейство fr-de не в кэше).
+    const [r1, r2] = await Promise.all([
+      provider.transcribe({ audio: buildWav(3200), language: 'de' }, new AbortController().signal),
+      provider.transcribe({ audio: buildWav(3200), language: 'de' }, new AbortController().signal),
+    ]);
+    assert.equal(typeof r1.text, 'string');
+    assert.equal(typeof r2.text, 'string');
+    for (const asset of [assets.frDe, assets.tinylid, assets.silero]) {
+      assert.equal(count(asset), 1, `«${asset.id}»: параллельные диктовки — одно скачивание`);
+    }
+    assert.equal(launcher.launches.length, 1, 'одно семейство — один резидентный адаптер');
+    const requests = await readRequests(launcher.launches[0].logPath);
+    assert.equal(requests.length, 2);
+    assert.ok(requests.every((r) => r.lang === 'de'));
+
+    // Переиспользование кэша: следующая диктовка на этом семействе (fr) — без сети.
+    await provider.transcribe({ audio: buildWav(3200), language: 'fr' }, new AbortController().signal);
+    for (const asset of [assets.frDe, assets.tinylid, assets.silero]) {
+      assert.equal(count(asset), 1, `«${asset.id}»: кэш переиспользуется, новых загрузок нет`);
+    }
+    assert.equal(launcher.launches.length, 1, 'то же семейство — адаптер не перезапускается');
+  } finally {
+    await cleanup(provider, tempDir);
+    await rm(cacheRoot, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Шов 1 (#6): список языков провайдера — «Авто» + все 75 кодов каталога.
 // ---------------------------------------------------------------------------
 
