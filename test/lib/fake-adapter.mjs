@@ -13,10 +13,11 @@
  *   FAKE_AUDIO_SECONDS             — метрика audioSeconds в ok-ответе (по умолчанию 0.5);
  *   FAKE_INFERENCE_SECONDS         — метрика inferenceSeconds в ok-ответе (по умолчанию 0.05).
  *
- * Файл WAV проверяется по каноническим правилам DSH (16 kHz mono PCM16) — как это
- * делает настоящий адаптер: неканоничная запись получает ответ status=error.
+ * Файл WAV проверяется каноническими правилами DSH (lib/wav.js, 16 kHz mono PCM16) —
+ * как это делает настоящий адаптер: неканоничная запись получает ответ status=error.
  */
 import { readFileSync, appendFileSync } from 'node:fs';
+import { wavDurationSeconds } from '../../lib/wav.js';
 
 const logFile = process.env.FAKE_LOG;
 const mode = process.env.FAKE_MODE ?? 'ok';
@@ -25,24 +26,13 @@ function respond(obj) {
   process.stdout.write(`${JSON.stringify(obj)}\n`);
 }
 
-/** Каноническая запись DSH: RIFF/WAVE, 44-байтовый заголовок, 16 kHz, mono, PCM16. */
+/** Каноническая запись DSH: правила — lib/wav.js (единственный источник проверок WAV). */
 function wavProblem(path) {
   try {
-    const buf = readFileSync(path);
-    const ascii = (s, offset) => {
-      for (let i = 0; i < s.length; i++) {
-        if (buf[offset + i] !== s.charCodeAt(i)) return false;
-      }
-      return true;
-    };
-    if (buf.length < 46
-      || !ascii('RIFF', 0) || !ascii('WAVE', 8) || !ascii('fmt ', 12)
-      || buf.readUInt32LE(24) !== 16000 || buf.readUInt16LE(22) !== 1 || buf.readUInt16LE(34) !== 16) {
-      return 'wav: запись не канонична (ожидается 16 kHz mono PCM16)';
-    }
+    wavDurationSeconds(readFileSync(path));
     return null;
   } catch (error) {
-    return `wav: не удалось прочитать ${path}: ${error.message}`;
+    return `wav: ${error.message}`;
   }
 }
 
