@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Local tinyasr voice input",
-    "description": "Russian, English and Ukrainian via the local tinyasr recognition engine: audio never leaves your machine. Ticket #2 — plugin skeleton: the tinyasr-voice provider is registered in the stock voice-input registry and answers with a test stub; real recognition arrives in later versions."
+    "description": "Russian, English and Ukrainian via the local tinyasr recognition engine: audio never leaves your machine. Real provider (v0.3.0): resident native tinyasr adapter, all 75 catalog languages with on-demand family downloads, automatic language detection with model loading."
   }
 }
