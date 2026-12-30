@@ -11,7 +11,8 @@
     "./locale/*.json": "./locale/*.json"
   },
   "scripts": {
-    "test": "node --test \"test/**/*.test.js\""
+    "test": "node --test \"test/**/*.test.js\"",
+    "pack:release": "node scripts/pack-release.mjs"
   },
   "files": [
     "index.js",
@@ -19,10 +20,12 @@
     "cordis.patch.yml",
     "lib/",
     "models/",
+    "native/bin/",
     "locale/*.json",
     "docs/DETAIL.md",
     "docs/DETAIL.ru.md",
     "screenshots.json",
+    "assets/icon.png",
     "README.md",
     "NOTICE.md",
     "LICENSE"
