@@ -20,6 +20,8 @@
     "lib/",
     "models/",
     "locale/*.json",
+    "native/bin/",
+    "assets/",
     "docs/DETAIL.md",
     "docs/DETAIL.ru.md",
     "screenshots.json",
