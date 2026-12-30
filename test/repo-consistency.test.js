@@ -3,6 +3,15 @@
  * рассогласования, которые ревью однажды отловилось руками (glob-тестов,
  * version, files), теперь ловит детерминированный check. Три контракта:
  * именование/покрытие тест-файлов, синхронность version, покрытие files.
+ *
+ * Тикет #20 (спека #13) расширил контракты под маркет-дистрибуцию:
+ * имя пакета dsh-tinyasr-native и отсутствие старого имени в манифесте/README,
+ * engines.dsh ^0.4.0-rc.1 (guard уже был), files-покрытие packaged-layout
+ * бинарников (контракт пути — packagedAdapterRelPath из #14, тот же источник,
+ * что у ci-workflow.test.js: workflow кладёт, резолвер читает, files пакует)
+ * и витрины (screenshots.json + его пути, docs/DETAIL*.md, assets/icon.png).
+ * Идентификатор провайдера tinyasr-voice в коде легитимен (GLOSSARY) и
+ * под проверку на старое имя пакета не попадает.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,10 +19,22 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { packagedAdapterRelPath } from '../lib/tinyasr-provider.js';
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 const pkg = JSON.parse(read('package.json'));
 const readme = read('README.md');
+
+/** Старое имя пакета (переименование — тикет #19); в манифесте/README не встречается. */
+const OLD_PACKAGE_NAME = 'dsh-tinyasr-voice';
+
+/** Таргеты packaged-layout «платформа-архитектура» (спека #13/#16); путь — из резолвера #14. */
+const PACKAGED_TARGETS = ['win32-x64', 'darwin-arm64', 'darwin-x64', 'linux-x64'];
+
+/** Покрытие пути записями package.json files (точное имя или каталог-префикс). */
+const covered = (rel) => (pkg.files ?? []).some((entry) =>
+  entry === rel || (entry.endsWith('/') && rel.startsWith(entry)));
 
 function walkTestFiles(dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -45,6 +66,11 @@ test('version: package.json совпадает со статусом README', ()
   const match = readme.match(/## Статус \(v(\d+\.\d+\.\d+)\)/);
   assert.ok(match, 'в README нет секции «## Статус (vX.Y.Z)»');
   assert.equal(pkg.version, match[1]);
+  // Достройка (тикет #20): версия — semver-ядро, секция «Статус» единственна;
+  // иначе guard молча сверяется с первым заголовком и расход в других не видит.
+  assert.match(pkg.version, /^\d+\.\d+\.\d+$/, `version не semver-ядро: ${pkg.version}`);
+  assert.equal((readme.match(/^## Статус \(v/gm) ?? []).length, 1,
+    'в README несколько секций «## Статус (v…)» — guard сверяется только с первой');
 });
 
 test('engines: пакет требует DSH ^0.4.0-rc.1 (тикет #15, спека #13)', () => {
@@ -53,10 +79,19 @@ test('engines: пакет требует DSH ^0.4.0-rc.1 (тикет #15, спе
   assert.equal(pkg.engines?.dsh, '^0.4.0-rc.1');
 });
 
+test('name: пакет dsh-tinyasr-native; старое имя пакета отсутствует в манифесте и README', () => {
+  // Переименование — тикет #19; идентификатор провайдера tinyasr-voice в коде
+  // (PROVIDER_ID/info.id) легитимен и здесь не проверяется (GLOSSARY).
+  assert.equal(pkg.name, 'dsh-tinyasr-native', `pkg.name — не dsh-tinyasr-native: ${pkg.name}`);
+  assert.ok(!read('package.json').includes(OLD_PACKAGE_NAME),
+    `манифест содержит старое имя пакета ${OLD_PACKAGE_NAME}`);
+  assert.ok(!readme.includes(OLD_PACKAGE_NAME),
+    `README содержит старое имя пакета ${OLD_PACKAGE_NAME}`);
+  assert.ok(pkg.repository?.url?.includes('dsh-tinyasr-native'),
+    `repository.url не указывает на переименованный репозиторий: ${pkg.repository?.url}`);
+});
+
 test('files: рантайм-замыкание импортов покрыто package.json files', () => {
-  const files = pkg.files ?? [];
-  const covered = (rel) => files.some((entry) =>
-    entry === rel || (entry.endsWith('/') && rel.startsWith(entry)));
   const entries = ['index.js', 'client.js'];
   for (const dir of ['lib', 'models']) {
     for (const name of readdirSync(join(ROOT, dir))) {
@@ -74,4 +109,38 @@ test('files: рантайм-замыкание импортов покрыто p
   }
   assert.ok(covered('index.js') && covered('client.js'),
     'files пакета не покрывает точки входа index.js/client.js');
+});
+
+test('files: packaged-layout бинарников покрыт (native/bin, 4 таргета; контракт — packagedAdapterRelPath #14)', () => {
+  // Связка контрактов (тикет #20, п.5): ci-workflow.test.js сверяет workflow с
+  // packagedAdapterRelPath (CI кладёт бинарник), этот guard — files с тем же
+  // packagedAdapterRelPath (упаковка пакует). Расхождение layout-пути ломает оба.
+  // Бинарники в git не лежат: пребилды 4 таргетов кладёт CI при упаковке (#17),
+  // поэтому проверяется покрытие files, а не наличие каталогов на диске.
+  for (const target of PACKAGED_TARGETS) {
+    const [platform, arch] = target.split('-');
+    const rel = packagedAdapterRelPath(platform, arch);
+    assert.ok(rel !== null, `резолвер не знает таргет ${target}`);
+    assert.ok(covered(rel),
+      `packaged-бинарник ${rel} не покрыт package.json files (добавьте native/bin/ в files)`);
+  }
+});
+
+test('files: витрина покрыта (screenshots.json и его пути, docs/DETAIL*.md, assets/icon.png)', () => {
+  // Каталог читает витрину из пакета (storefront.test.js: «рядом с package.json»),
+  // поэтому состав витрины должен попадать в упаковку механически.
+  assert.ok(covered('screenshots.json'), 'screenshots.json не покрыт package.json files');
+  assert.ok(covered('assets/icon.png'), 'assets/icon.png не покрыт package.json files');
+  for (const name of readdirSync(join(ROOT, 'docs'))) {
+    if (/^DETAIL.*\.md$/.test(name)) {
+      assert.ok(covered(`docs/${name}`), `docs/${name} (detail-документ витрины) не покрыт package.json files`);
+    }
+  }
+  // Пути скриншотов из screenshots.json — файлы пакета, а не только репозитория.
+  const parsed = JSON.parse(read('screenshots.json'));
+  const list = Array.isArray(parsed) ? parsed : parsed?.screenshots;
+  assert.ok(Array.isArray(list), 'screenshots.json — массив путей или объект с полем screenshots');
+  for (const entry of list) {
+    assert.ok(covered(entry), `скриншот ${entry} (из screenshots.json) не покрыт package.json files`);
+  }
 });
