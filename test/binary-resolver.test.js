@@ -77,6 +77,18 @@ test('resolveAdapterBinary: TINYASR_ADAPTER_BIN имеет приоритет н
   }
 });
 
+test('binaryMissingMessage: описывает packaged-layout native/bin/<platform>-<arch> и dev-путь', () => {
+  const message = binaryMissingMessage('X:\\a.exe');
+  // Новый packaged-layout и dev-путь — оба упомянуты (тикет #14).
+  assert.match(message, /native[\\/]bin[\\/]<platform>-<arch>/);
+  assert.match(message, /native[\\/]target[\\/]release/);
+  // Старые якоря инструкции сохранены (их проверяет provider-real.test.js).
+  assert.match(message, /не найден/);
+  assert.match(message, /native[\\]README\.md/);
+  assert.match(message, /cargo build --release/);
+  assert.match(message, new RegExp(BINARY_ENV_VAR));
+});
+
 test('resolveAdapterBinary: без packaged-бинарника — dev-путь native/target/release (поведение Windows не сломано)', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tinyasr-resolver-'));
   try {
