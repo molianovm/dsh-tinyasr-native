@@ -22,7 +22,19 @@ window.__ModuleLoader__.load({
       // Сервисы не обязательны: v2 не зависит от сервиса темы (чистое CSS).
       inject: [],
       apply(ctx) {
-        ctx.effect(() => {
+        // Диагностика клиентской половины (retro 2026-12-30): у агента нет
+        // доступа к DOM браузера, поэтому состояние отдаётся наружу через
+        // window-объект и dataset <html>; host-канал для сторонних клиентских
+        // плагинов без typert remote spec апстрима не открыт.
+        const diag = (globalThis.__DSH_TINYASR_VOICE_DIAG ??= {
+          client: 'boot', style: false, rewrites: 0, locale: null, error: null,
+        });
+        const publish = () => {
+          document.documentElement.dataset.tinyasrVoiceClient =
+            diag.error === null ? diag.client : `error:${diag.error}`;
+        };
+        try {
+          ctx.effect(() => {
           // Popup: чистое CSS-правило, скоупленное маркером тёмной темы;
           // переключение темы отслеживается самим селектором, JS-синхронизация
           // не нужна (mode-of-failure v1 с сервисом темы eliminated).
@@ -30,6 +42,9 @@ window.__ModuleLoader__.load({
           style.id = STYLE_ID;
           style.textContent = CSS_RULE;
           document.head.append(style);
+          diag.style = true;
+          diag.client = 'ready';
+          publish();
           // Имена языков (issue #10): опции, отрисованные сырым кодом,
           // переписываются в «код — имя» на языке UI. MutationObserver +
           // requestAnimationFrame: переписывание переживает React-рендеры, а
@@ -45,10 +60,21 @@ window.__ModuleLoader__.load({
           let frame = 0;
           const rewrite = () => {
             frame = 0;
-            const displayNames = displayNamesLazy(
+            // Интерфейсы из lib/language-names.js (pickLocale/displayNamesFor)
+            // продублированы здесь намеренно — см. шапку файла.
+            let locale = FALLBACK_LOCALE;
+            for (const candidate of [
               document.documentElement.lang,
               typeof navigator !== 'undefined' ? navigator.language : undefined,
-            );
+            ]) {
+              if (typeof candidate === 'string' && candidate.trim() !== '') {
+                locale = candidate.trim();
+                break;
+              }
+            }
+            const displayNames = displayNamesForLazy(locale);
+            diag.locale = locale;
+            diag.rewrites += 1;
             for (const option of document.querySelectorAll('select option')) {
               const text = option.textContent;
               if (typeof text === 'string' && text.trim() === option.value && option.value !== '') {
@@ -57,17 +83,8 @@ window.__ModuleLoader__.load({
               }
             }
           };
-          // Интерфейсы из lib/language-names.js (pickLocale/displayNamesFor)
-          // продублированы здесь намеренно — см. шапку файла.
           const FALLBACK_LOCALE = 'ru';
-          function displayNamesLazy(...candidates) {
-            let locale = FALLBACK_LOCALE;
-            for (const candidate of candidates) {
-              if (typeof candidate === 'string' && candidate.trim() !== '') {
-                locale = candidate.trim();
-                break;
-              }
-            }
+          function displayNamesForLazy(locale) {
             try {
               return new Intl.DisplayNames([locale], { type: 'language' });
             } catch {
@@ -84,8 +101,16 @@ window.__ModuleLoader__.load({
             if (frame !== 0) cancelAnimationFrame(frame);
             observer.disconnect();
             style.remove();
+            diag.client = 'disposed';
+            publish();
           };
-        }, 'dsh-tinyasr-voice: popup color-scheme + language names');
+          }, 'dsh-tinyasr-voice: popup color-scheme + language names');
+        } catch (failure) {
+          diag.error = String(failure?.message ?? failure);
+          diag.client = 'error';
+          publish();
+          throw failure;
+        }
       },
     };
   },

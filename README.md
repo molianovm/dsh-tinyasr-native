@@ -49,8 +49,12 @@
 Из корня репозитория (замените `node` на путь к рантайму DSH, если Node не в PATH):
 
 ```powershell
-# юнит-тесты провайдера, менеджера моделей и popup-workaround (без сети):
-node --test "test/provider-*.js" "test/models-*.js" "test/popup-scheme*.test.js"
+# юнит-тесты провайдера, менеджера моделей, popup-workaround, имён языков и
+# guard'ы согласованности репо (без сети):
+node --test "test/**/*.test.js"          # или npm test (scripts.test в package.json)
+# после слияния веток тикетов — очистка worktree'ов (безопасный порядок:
+# junction → worktree → ветки перечисляются явно):
+pwsh -File scripts\cleanup-worktrees.ps1 -RepoPath . -DeleteBranches <ветки>
 ```
 
 Опциональные сетевые/медленные прогоны — за env-флагом, в дефолтный прогон не входят:
@@ -79,6 +83,7 @@ $env:TINYASR_E2E = '1'; node --test test/provider-real.test.js
 | Раскрытый список языка/устройства белый в тёмной теме | См. «Известные проблемы DSH» ниже — workaround плагина (v2, чистое CSS по маркеру темы), требуется перезапуск DSH. |
 | Языки в списке отображаются сырыми кодами (af, de, …) | Официальный пакет именует только 11 UI-языков; enhancement плагина переписывает остальные в «код — имя» на языке UI (issue #10), требуется перезапуск DSH. |
 | Тесты падают с `ENOTEMPTY` при удалении временных каталогов | Гонка cleanup с антивирусом/индексатором Windows. В suite заведён детерминированный cleanup с повтором (`rmrf`, тикет #7): единичный повторный прогон осмыслен, систематические падения — фактор среды (антивирус, удерживающий хендлы). |
+| `install_bundle` → `already-installed`, но провайдера нет в списке голосового ввода | Junction профиля указывает на удалённый каталог (старый worktree): запись в package.json есть, bundle не регистрируется. Выполните `remove_bundle` для `dsh-tinyasr-voice`, затем `install_bundle` из корня репозитория. |
 
 ## Известные ограничения
 
@@ -97,6 +102,8 @@ $env:TINYASR_E2E = '1'; node --test test/provider-real.test.js
 **Причина:** официальный пакет задаёт селектам `background: transparent; color: inherit`, но не задаёт `color-scheme`; Chromium рисует popup нативного `<select>` на светлом холсте, а цвет текста опций наследуется светлый из тёмной темы → белый по белому.
 
 **Workaround (здесь, [issue #9](https://github.com/molianovm/dsh-tinyasr-voice/issues/9), v2 после [issue #10](https://github.com/molianovm/dsh-tinyasr-voice/issues/10)):** client-половина плагина (`client.js`, чистая логика — `lib/popup-scheme.js`) внедряет CSS-правило `color-scheme: dark`, скоупленное маркером тёмной темы DSH `body[data-ds-dark-theme]` (дизайн-система пакета `dsh-client-ui-theme`): стиль живёт в документе постоянно, переключение темы отслеживается самим селектором, в светлой теме правило не срабатывает. Версия v1 синхронизировалась с сервисом темы и в браузере ненадёжно молчала (сервис может быть не доступен на момент apply клиентской половины) — поэтому v2: чистое CSS без JS-синхронизации. Требуется перезапуск DSH после установки.
+
+**Диагностика клиентской половины:** состояние видно в браузере — `window.__DSH_TINYASR_VOICE_DIAG` (внедрён ли стиль, счётчик переписываний имён, locale, ошибки) и `document.documentElement.dataset.tinyasrVoiceClient` (`ready` | `error:…`). Host-канал для сторонних клиентских плагинов без typert remote spec апстрима не открыт, поэтому диагностика передаётся скриншотом или paste из консоли браузера.
 
 ### Языки сырыми кодами и тавтологичная метка провайдера (issue #10)
 
