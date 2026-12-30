@@ -20,6 +20,9 @@
     "lib/",
     "models/",
     "locale/*.json",
+    "docs/DETAIL.md",
+    "docs/DETAIL.ru.md",
+    "screenshots.json",
     "README.md",
     "NOTICE.md",
     "LICENSE"
