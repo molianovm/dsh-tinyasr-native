@@ -568,21 +568,28 @@ test('dispose останавливает резидентный адаптер',
 });
 
 // ---------------------------------------------------------------------------
-// Шов 10: поиск бинарника (дизайн-решение тикета #5).
+// Шов 10: поиск бинарника (дизайн-решение тикета #5; packaged-layout — тикет #14,
+// полный набор юнит-тестов шва — test/binary-resolver.test.js).
 // ---------------------------------------------------------------------------
 
-test('resolveAdapterBinary: TINYASR_ADAPTER_BIN переопределяет дефолт native/target/release', () => {
+test('resolveAdapterBinary: TINYASR_ADAPTER_BIN переопределяет packaged-путь и dev-путь', () => {
   const custom = 'D:\\tools\\tinyasr-adapter.exe';
   assert.equal(resolveAdapterBinary({ env: { [BINARY_ENV_VAR]: custom } }), custom);
   assert.equal(resolveAdapterBinary({ env: { [BINARY_ENV_VAR]: '   ' }, pluginRoot: 'C:\\root' }),
     join('C:\\root', 'native', 'target', 'release', 'tinyasr-adapter.exe'));
+  // Без packaged-бинарника в C:\root — dev-путь (прежнее поведение Windows).
   assert.equal(resolveAdapterBinary({ env: {}, pluginRoot: 'C:\\root' }),
     join('C:\\root', 'native', 'target', 'release', 'tinyasr-adapter.exe'));
-  assert.equal(binaryMissingMessage('X:\\a.exe'),
-    'Нативный адаптер tinyasr не найден: X:\\a.exe. '
-    + 'Соберите его из исходников (инструкция — native\\README.md): активируйте x64-окружение MSVC (vcvars64) '
-    + 'и выполните cargo build --release в каталоге native\\. '
-    + `Либо укажите путь к уже собранному tinyasr-adapter.exe в переменной окружения ${BINARY_ENV_VAR}.`);
+});
+
+test('binaryMissingMessage: описывает packaged-layout и dev-путь', () => {
+  const message = binaryMissingMessage('X:\\a.exe');
+  assert.match(message, /не найден/);
+  assert.match(message, /native[\\/]bin[\\/]<platform>-<arch>/);
+  assert.match(message, /native[\\/]README\.md/);
+  assert.match(message, /cargo build --release/);
+  assert.match(message, /native[\\/]target[\\/]release/);
+  assert.match(message, new RegExp(BINARY_ENV_VAR));
 });
 
 // ---------------------------------------------------------------------------
