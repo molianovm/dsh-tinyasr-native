@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 
 import {
   LABEL_SEPARATOR, FALLBACK_LOCALE, needsRewrite, pickLocale, displayNamesFor, languageLabel,
-  resolveLanguageName, isRussian, FALLBACK_NAMES, FALLBACK_NAMES_EN,
+  resolveLanguageName, isRussian, fallbackNamesFor, FALLBACK_NAMES, FALLBACK_NAMES_EN,
 } from '../lib/language-names.js';
 
 test('needsRewrite: только когда текст равен коду', () => {
@@ -60,28 +60,43 @@ test('isRussian: гейт снапшота только для ru-локалей
   assert.equal(isRussian(null), false);
 });
 
-test('resolveLanguageName: локальная лестница — снапшот по семейству локали', () => {
+test('resolveLanguageName: локальная лестница — снапшот только для ru/en локалей', () => {
   const dnEn = displayNamesFor('en');
   const hole = { of: () => undefined }; // дыра ICU сборки браузера (случай 'ba')
   // ru UI + дыра ICU → ru-снапшот.
   assert.equal(resolveLanguageName('ba', 'ru', hole), 'башкирский');
   assert.equal(resolveLanguageName('ba', 'ru-RU', hole), 'башкирский');
-  // не-русский UI + дыра ICU → en-снапшот, никогда русское имя.
-  assert.equal(resolveLanguageName('ba', 'de', hole), 'Bashkir');
+  // en UI + дыра ICU → en-снапшот.
   assert.equal(resolveLanguageName('ba', 'en', hole), 'Bashkir');
+  assert.equal(resolveLanguageName('ba', 'en-US', hole), 'Bashkir');
+  // прочие локали: снапшот не включается — голый код (продуктовое решение).
+  assert.equal(resolveLanguageName('ba', 'de', hole), undefined);
+  assert.equal(resolveLanguageName('ba', 'fr', hole), undefined);
   // код вне снапшота → undefined (голый код), в любой локали.
-  assert.equal(resolveLanguageName('xx', 'de', hole), undefined);
-  assert.equal(resolveLanguageName('xx', 'ru', hole), undefined);
+  assert.equal(resolveLanguageName('xx', 'en', hole), undefined);
   // без локали гейт выключен: снапшот не включается (старый контракт).
   assert.equal(resolveLanguageName('ba', null, hole), undefined);
   // живая ICU локали UI приоритетнее снапшота.
   assert.equal(resolveLanguageName('de', 'en', dnEn), 'German');
 });
 
+test('fallbackNamesFor: карта по локали, null для прочих', () => {
+  assert.equal(fallbackNamesFor('ru'), FALLBACK_NAMES);
+  assert.equal(fallbackNamesFor('ru-RU'), FALLBACK_NAMES);
+  assert.equal(fallbackNamesFor('en'), FALLBACK_NAMES_EN);
+  assert.equal(fallbackNamesFor('en-US'), FALLBACK_NAMES_EN);
+  assert.equal(fallbackNamesFor('de'), null);
+  assert.equal(fallbackNamesFor('fr'), null);
+  assert.equal(fallbackNamesFor(null), null);
+  assert.equal(fallbackNamesFor(''), null);
+});
+
 test('languageLabel c локалью: подпись по лестнице, без имени — голый код', () => {
   const hole = { of: () => undefined };
   assert.equal(languageLabel('ba', hole, 'ru'), `ba${LABEL_SEPARATOR}башкирский`);
-  assert.equal(languageLabel('ba', hole, 'de'), `ba${LABEL_SEPARATOR}Bashkir`);
+  assert.equal(languageLabel('ba', hole, 'en-US'), `ba${LABEL_SEPARATOR}Bashkir`);
+  // Прочие локали: снапшот не включается — голый код.
+  assert.equal(languageLabel('ba', hole, 'de'), 'ba');
   // Контракт без локали (старые вызовы): резерв — код, снапшот не включается.
   assert.equal(languageLabel('de', null), 'de');
   assert.ok(FALLBACK_NAMES.ba === 'башкирский');

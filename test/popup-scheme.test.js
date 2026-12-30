@@ -54,9 +54,9 @@ test('guard: client.js дублирует снапшот FALLBACK_NAMES из lib
   }
   // Лестница имён дублируется в client.js намеренно (browser-артефакт без
   // относительного require): ru-гейт, обе карты и их подключение.
-  assert.ok(source.includes("startsWith('ru')"),
-    'client.js не дублирует ru-гейт снапшота (isRussianLocale)');
-  assert.ok(source.includes('fallbackNames(locale)[code]'),
+  assert.ok(source.includes("startsWith('ru')") && source.includes("startsWith('en')"),
+    'client.js не дублирует ru/en-гейт снапшота (fallbackNames)');
+  assert.ok(source.includes('fallbackNames(locale)'),
     'client.js не цепляет снапшоты в лестнице имён');
   const enEntries = Object.entries(FALLBACK_NAMES_EN);
   assert.equal(enEntries.length, 75, 'en-снапшот не покрывает каталог (75 кодов)');

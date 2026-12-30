@@ -212,13 +212,16 @@ window.__ModuleLoader__.load({
           // собственные изменения не зацикливают (после rewrite текст не равен
           // коду).
           // Лестница источников имени (дубликат resolveLanguageName из
-          // lib/language-names.js): локаль UI → снапшот по семейству локали
-          // (ru-карта для ru UI, en-карта для остальных; mode-of-failure
-          // issue #10: голый 'ba' при дыре ICU сборки) → голый код.
-          const isRussianLocale = (locale) =>
-            typeof locale === 'string' && locale.trim().toLowerCase().startsWith('ru');
-          const fallbackNames = (locale) =>
-            isRussianLocale(locale) ? FALLBACK_NAMES : FALLBACK_NAMES_EN;
+          // lib/language-names.js): локаль UI → снапшот для ru/en локалей
+          // (mode-of-failure issue #10: голый 'ba' при дыре ICU сборки) →
+          // голый код; для прочих локалей снапшот не включается.
+          const fallbackNames = (locale) => {
+            if (typeof locale !== 'string' || locale.trim() === '') return null;
+            const normalized = locale.trim().toLowerCase();
+            if (normalized.startsWith('ru')) return FALLBACK_NAMES;
+            if (normalized.startsWith('en')) return FALLBACK_NAMES_EN;
+            return null;
+          };
           const safeOf = (displayNames, code) => {
             try {
               return displayNames ? displayNames.of(code) : undefined;
@@ -228,8 +231,9 @@ window.__ModuleLoader__.load({
           };
           const resolveName = (code, locale, displayNames) => {
             let name = safeOf(displayNames, code);
-            if ((!name || name === code) && typeof locale === 'string' && locale.trim() !== '') {
-              name = fallbackNames(locale)[code];
+            if (!name || name === code) {
+              const fallback = fallbackNames(locale);
+              if (fallback) name = fallback[code];
             }
             return name && name !== code ? name : undefined;
           };
