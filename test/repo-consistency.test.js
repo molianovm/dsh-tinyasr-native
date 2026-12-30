@@ -79,6 +79,13 @@ test('engines: пакет требует DSH ^0.4.0-rc.1 (тикет #15, спе
   assert.equal(pkg.engines?.dsh, '^0.4.0-rc.1');
 });
 
+test('private: пакет публикруем — private не true (тикет #21)', () => {
+  // npm publish отклоняет приватные пакеты; снятие private: true — часть
+  // deliverable релизного workflow (#21, спека #13: npm-канал дистрибуции).
+  assert.ok(pkg.private !== true,
+    'package.json содержит private: true — npm publish dsh-tinyasr-native упадёт (тикет #21)');
+});
+
 test('name: пакет dsh-tinyasr-native; старое имя пакета отсутствует в манифесте и README', () => {
   // Переименование — тикет #19; идентификатор провайдера tinyasr-voice в коде
   // (PROVIDER_ID/info.id) легитимен и здесь не проверяется (GLOSSARY).
