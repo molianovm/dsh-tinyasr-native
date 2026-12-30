@@ -130,16 +130,22 @@ window.__ModuleLoader__.load({
           // requestAnimationFrame: переписывание переживает React-рендеры, а
           // собственные изменения не зацикливают (после rewrite текст не равен
           // коду).
-          // Имя из Intl.DisplayNames языка UI; при пустом ответе сборки —
-          // снапшот FALLBACK_NAMES (mode-of-failure issue #10: голый 'ba').
-          const safeName = (displayNames, code) => {
-            let name;
+          // Лестница источников имени (дубликат resolveLanguageName из
+          // lib/language-names.js): локаль UI → ru-снапшот (только для ru-UI,
+          // mode-of-failure issue #10: голый 'ba') → 'en' → голый код.
+          const isRussianLocale = (locale) =>
+            typeof locale === 'string' && locale.trim().toLowerCase().startsWith('ru');
+          const safeOf = (displayNames, code) => {
             try {
-              name = displayNames ? displayNames.of(code) : undefined;
+              return displayNames ? displayNames.of(code) : undefined;
             } catch {
-              name = undefined;
+              return undefined;
             }
-            if (!name || name === code) name = FALLBACK_NAMES[code];
+          };
+          const resolveName = (code, locale, displayNames, enNames) => {
+            let name = safeOf(displayNames, code);
+            if ((!name || name === code) && isRussianLocale(locale)) name = FALLBACK_NAMES[code];
+            if (!name || name === code) name = safeOf(enNames, code);
             return name && name !== code ? name : undefined;
           };
           let frame = 0;
@@ -158,13 +164,18 @@ window.__ModuleLoader__.load({
               }
             }
             const displayNames = displayNamesForLazy(locale);
+            // 'en' — читаемый резерв лестницы; не создаём instance, когда UI
+            // и так на en (тогда шаг 'en' совпадает с шагом локали UI).
+            const enNames = locale.trim().toLowerCase().startsWith('en')
+              ? null
+              : displayNamesForLazy('en');
             diag.locale = locale;
             diag.rewrites += 1;
             for (const option of document.querySelectorAll('select option')) {
               const text = option.textContent;
               if (typeof text === 'string' && text.trim() === option.value && option.value !== '') {
-                const name = safeName(displayNames, option.value);
-                if (name && name !== option.value) option.textContent = `${option.value}${SEPARATOR}${name}`;
+                const name = resolveName(option.value, locale, displayNames, enNames);
+                if (name) option.textContent = `${option.value}${SEPARATOR}${name}`;
               }
             }
           };

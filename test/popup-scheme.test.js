@@ -52,6 +52,12 @@ test('guard: client.js дублирует снапшот FALLBACK_NAMES из lib
     assert.ok(source.includes(`  '${code}': '${name}',`),
       `client.js не содержит запись снапшота '${code}': '${name}'`);
   }
+  // Лестница имён дублируется в client.js намеренно (browser-артефакт без
+  // относительного require): ru-гейт снапшота и его подключение.
+  assert.ok(source.includes("startsWith('ru')"),
+    'client.js не дублирует ru-гейт снапшота (isRussianLocale)');
+  assert.ok(source.includes('FALLBACK_NAMES[code]'),
+    'client.js не цепляет снапшот FALLBACK_NAMES в лестнице имён');
 });
 
 test('guard: client.js v2 не зависит от сервиса темы и регистрирует ресурс через ctx.effect', () => {

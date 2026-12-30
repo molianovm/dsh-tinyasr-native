@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 
 import {
   LABEL_SEPARATOR, FALLBACK_LOCALE, needsRewrite, pickLocale, displayNamesFor, languageLabel,
+  resolveLanguageName, isRussian, FALLBACK_NAMES,
 } from '../lib/language-names.js';
 
 test('needsRewrite: только когда текст равен коду', () => {
@@ -49,4 +50,38 @@ test('languageLabel: «код — имя» на языке UI; резерв — 
 test('languageLabel en: имена на английском', () => {
   const dn = displayNamesFor('en');
   assert.equal(languageLabel('de', dn), `de${LABEL_SEPARATOR}German`);
+});
+
+test('isRussian: гейт снапшота только для ru-локалей', () => {
+  assert.equal(isRussian('ru'), true);
+  assert.equal(isRussian('ru-RU'), true);
+  assert.equal(isRussian('RU'), true);
+  assert.equal(isRussian('de'), false);
+  assert.equal(isRussian(null), false);
+});
+
+test('resolveLanguageName: локальная лестница — ru-снапшот за гейтом, резерв en', () => {
+  const dnEn = displayNamesFor('en');
+  const hole = { of: () => undefined }; // дыра ICU сборки браузера (случай 'ba')
+  // ru UI + дыра ICU → снапшот (русские имена), до шага en.
+  assert.equal(resolveLanguageName('ba', 'ru', hole), 'башкирский');
+  // ru UI + дыра в ru, но en покрывает → ru-снапшот приоритетнее en.
+  assert.equal(resolveLanguageName('ba', 'ru-RU', hole, dnEn), 'башкирский');
+  // не-русский UI + дыра ICU → никогда русское имя: резерв en.
+  assert.equal(resolveLanguageName('ba', 'de', hole, dnEn), 'Bashkir');
+  // не-русский UI + дыра в обоих резервах → undefined (голый код), не русское имя.
+  assert.equal(resolveLanguageName('ba', 'de', hole, hole), undefined);
+  // без локали гейт выключен: снапшот не утекает в неопределённый UI.
+  assert.equal(resolveLanguageName('ba', null, hole, hole), undefined);
+  // живая ICU локали UI приоритетнее всех резервов.
+  assert.equal(resolveLanguageName('de', 'en', dnEn, hole), 'German');
+});
+
+test('languageLabel c локалью: подпись по лестнице, без имени — голый код', () => {
+  const hole = { of: () => undefined };
+  assert.equal(languageLabel('ba', hole, 'ru'), `ba${LABEL_SEPARATOR}башкирский`);
+  assert.equal(languageLabel('ba', hole, 'de'), 'ba');
+  // Контракт без локали (старые вызовы): резерв — код, снапшот не включается.
+  assert.equal(languageLabel('de', null), 'de');
+  assert.ok(FALLBACK_NAMES.ba === 'башкирский');
 });
