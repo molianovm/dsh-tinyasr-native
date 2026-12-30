@@ -39,3 +39,58 @@ test('resolveAdapterBinary: packaged-бинарник текущей платф�
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('packagedAdapterRelPath: маппинт платформа-архитектура → каталог native/bin/<platform>-<arch>', () => {
+  // Спека #13: пребилды win-x64 / macos-arm64 / macos-x64 / linux-x64;
+  // вне win32 бинарник без .exe.
+  assert.equal(packagedAdapterRelPath('win32', 'x64'), 'native/bin/win32-x64/tinyasr-adapter.exe');
+  assert.equal(packagedAdapterRelPath('darwin', 'arm64'), 'native/bin/darwin-arm64/tinyasr-adapter');
+  assert.equal(packagedAdapterRelPath('darwin', 'x64'), 'native/bin/darwin-x64/tinyasr-adapter');
+  assert.equal(packagedAdapterRelPath('linux', 'x64'), 'native/bin/linux-x64/tinyasr-adapter');
+  // Платформа/архитектура вне packaged-layout → null (резолвер уходит на dev-путь).
+  assert.equal(packagedAdapterRelPath('freebsd', 'x64'), null);
+  assert.equal(packagedAdapterRelPath('win32', 'ia32'), null);
+});
+
+test('resolveAdapterBinary: packaged-бинарник macos-arm64 выбирается по процессной платформе/архитектуре', async () => {
+  const root = await makePluginRoot({ platform: 'darwin', arch: 'arm64', exe: false });
+  try {
+    assert.equal(
+      resolveAdapterBinary({ env: {}, pluginRoot: root, platform: 'darwin', arch: 'arm64' }),
+      join(root, 'native', 'bin', 'darwin-arm64', 'tinyasr-adapter'),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('resolveAdapterBinary: TINYASR_ADAPTER_BIN имеет приоритет над packaged-бинарником', async () => {
+  const root = await makePluginRoot({ platform: 'win32', arch: 'x64' });
+  try {
+    const custom = 'D:\\tools\\tinyasr-adapter.exe';
+    assert.equal(
+      resolveAdapterBinary({ env: { [BINARY_ENV_VAR]: custom }, pluginRoot: root, platform: 'win32', arch: 'x64' }),
+      custom,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('resolveAdapterBinary: без packaged-бинарника — dev-путь native/target/release (поведение Windows не сломано)', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tinyasr-resolver-'));
+  try {
+    // Dev-машина: native/bin отсутствует, резолвер возвращает dev-путь как раньше.
+    assert.equal(
+      resolveAdapterBinary({ env: {}, pluginRoot: root, platform: 'win32', arch: 'x64' }),
+      join(root, 'native', 'target', 'release', 'tinyasr-adapter.exe'),
+    );
+    // Платформа вне packaged-layout (гипотетическая) — тоже dev-путь.
+    assert.equal(
+      resolveAdapterBinary({ env: {}, pluginRoot: root, platform: 'freebsd', arch: 'x64' }),
+      join(root, 'native', 'target', 'release', 'tinyasr-adapter.exe'),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
