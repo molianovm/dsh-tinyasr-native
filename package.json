@@ -10,6 +10,9 @@
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json"
   },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\""
+  },
   "files": [
     "index.js",
     "client.js",
