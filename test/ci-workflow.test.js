@@ -12,7 +12,10 @@
  *     и верификацией архитектуры бинарника (Intel-раннеров у GitHub нет);
  *  5. smoke-скрипт использует ту же ревизию моделей и те же sha256, что
  *     test/native/setup-models.ps1 (единый источник фактов о моделях).
- * Прогон самой матрицы — на GitHub Actions (см. .github/workflows/ci.yml).
+ * Прогон самой матрицы — на GitHub Actions (см. .github/workflows/native-build.yml).
+ * Тикет #21: матрица вынесена в переиспользуемый workflow native-build.yml
+ * (workflow_call) — единый источник для ci.yml и release.yml; guard'ы читают
+ * native-build.yml, а ci.yml проверяется на вызов этого workflow.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,7 +28,8 @@ import { packagedAdapterRelPath } from '../lib/tinyasr-provider.js';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 
-const workflow = read('.github/workflows/ci.yml');
+const workflow = read('.github/workflows/native-build.yml');
+const ciWorkflow = read('.github/workflows/ci.yml');
 const nativeReadme = read('native/README.md');
 const setupModels = read('test/native/setup-models.ps1');
 const smokeScriptRel = 'test/native/ci-smoke.sh';
@@ -41,13 +45,23 @@ function pinnedTinyasrRevision() {
 }
 
 test('workflow: матрица native покрывает все четыре таргета packaged-layout', () => {
-  assert.match(workflow, /^ {2}native:/m, 'в ci.yml нет job `native`');
+  assert.match(workflow, /^ {2}native:/m, 'в native-build.yml нет job `native`');
   for (const target of TARGETS) {
     assert.ok(
       workflow.includes(`target-dir: ${target}`),
-      `матрица ci.yml не содержит таргет ${target}`,
+      `матрица native-build.yml не содержит таргет ${target}`,
     );
   }
+});
+
+test('workflow: ci.yml вызывает переиспользуемую матрицу native-build.yml', () => {
+  // Тикет #21: релизный workflow и ci.yml ссылаются на один источник матрицы —
+  // дублирование 100 строк matrix в release.yml исключено.
+  assert.match(ciWorkflow, /^ {2}native:/m, 'в ci.yml нет job `native`');
+  assert.ok(
+    ciWorkflow.includes('uses: ./.github/workflows/native-build.yml'),
+    'ci.yml не вызывает ./.github/workflows/native-build.yml (единый источник матрицы)',
+  );
 });
 
 test('workflow: бинарник раскладывается в путь, который читает резолвер (#14)', () => {
@@ -61,11 +75,11 @@ test('workflow: бинарник раскладывается в путь, ко�
   // Job кладёт собранный бинарник именно в native/bin/<target-dir> и публикует артефакт.
   assert.ok(
     workflow.includes('native/bin/${{ matrix.target-dir }}'),
-    'ci.yml не раскладывает бинарник в native/bin/<target-dir>',
+    'native-build.yml не раскладывает бинарник в native/bin/<target-dir>',
   );
   assert.ok(
     workflow.includes('tinyasr-adapter-${{ matrix.target-dir }}'),
-    'ci.yml не публикует артефакт tinyasr-adapter-<target-dir>',
+    'native-build.yml не публикует артефакт tinyasr-adapter-<target-dir>',
   );
 });
 
@@ -73,17 +87,17 @@ test('workflow: CI берёт закреплённую ревизию tinyasr и
   const sha = pinnedTinyasrRevision();
   assert.ok(
     workflow.includes(`https://codeload.github.com/dkaraush/tinyasr/tar.gz/${sha}`),
-    `ci.yml не скачивает codeload-тарбол ревизии ${sha} (порядок сборки — native/README.md)`,
+    `native-build.yml не скачивает codeload-тарбол ревизии ${sha} (порядок сборки — native/README.md)`,
   );
   // Каталог engine/tinyasr не коммитится — CI должен распаковать тарбол туда.
-  assert.ok(workflow.includes('engine/tinyasr'), 'ci.yml не распаковывает tinyasr в engine/tinyasr');
+  assert.ok(workflow.includes('engine/tinyasr'), 'native-build.yml не распаковывает tinyasr в engine/tinyasr');
 });
 
 test('workflow: smoke-прогон задан для артефактов darwin-arm64 и linux-x64', () => {
   assert.ok(existsSync(join(ROOT, smokeScriptRel)), `нет скрипта ${smokeScriptRel}`);
   assert.ok(
     workflow.includes(smokeScriptRel),
-    'ci.yml не запускает smoke-скрипт на CI-артефактах',
+    'native-build.yml не запускает smoke-скрипт на CI-артефактах',
   );
   // Smoke (модели + фикстура) — для нативных macos-arm64/linux-x64 сборок.
   assert.match(workflow, /smoke:\s*full/, 'в матрице нет таргета со smoke: full');
@@ -96,11 +110,11 @@ test('workflow: smoke-прогон задан для артефактов darwin
 test('workflow: darwin-x64 cross-собирается и архитектура бинарника верифицируется', () => {
   assert.ok(
     workflow.includes('x86_64-apple-darwin'),
-    'ci.yml не собирает таргет x86_64-apple-darwin (Intel-раннеров у GitHub нет)',
+    'native-build.yml не собирает таргет x86_64-apple-darwin (Intel-раннеров у GitHub нет)',
   );
   // Cross-бинарник проверяется как настоящий x86_64 Mach-O (`file` + grep), а не имитируется.
   const x64Job = workflow.slice(workflow.indexOf('Verify'));
-  assert.match(x64Job, /x86_64/, 'ci.yml не верифицирует архитектуру cross-собранного бинарника');
+  assert.match(x64Job, /x86_64/, 'native-build.yml не верифицирует архитектуру cross-собранного бинарника');
 });
 
 test('smoke-скрипт: ревизия и sha256 моделей совпадают с test/native/setup-models.ps1', () => {

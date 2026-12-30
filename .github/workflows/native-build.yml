@@ -1,0 +1,122 @@
+name: native-build
+
+# Переиспользуемый workflow сборки матрицы Нативного адаптера (тикет #16,
+# спека #13): четыре таргета packaged-layout «платформа-архитектура» из
+# закреплённой ревизии tinyasr (каталог engine/ не коммитится — ревизия
+# скачивается codeload-тарболом, порядок сборки — native/README.md).
+# Вызывается из ci.yml (проверка на push/PR) и из release.yml (релиз по
+# тегу v*, тикет #21) — матрица и артефакты tinyasr-adapter-<target-dir>
+# имеют единственный источник.
+#
+# Бинарники раскладываются в native/bin/<platform>-<arch>/tinyasr-adapter[.exe] —
+# путь, который читает резолвер плагина (lib/tinyasr-provider.js, тикет #14).
+# Smoke-прогон собранного бинарника (модели + золотая фикстура) — для нативных
+# сборок darwin-arm64 и linux-x64 (test/native/ci-smoke.sh); darwin-x64 cross-
+# собирается на arm64-раннере (Intel-раннеров у GitHub нет) и верифицируется по
+# архитектуре Mach-O, без прогона; win32-x64 проверяется запуском бинарника
+# (контракт ошибки), золотые тесты Windows — локально (test/native/run-all.ps1).
+
+on:
+  workflow_call:
+
+jobs:
+  native:
+    name: native (${{ matrix.target-dir }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target-dir: win32-x64
+            os: windows-latest
+            rust-target: x86_64-pc-windows-msvc
+            exe: .exe
+            smoke: none
+          - target-dir: darwin-arm64
+            os: macos-latest
+            rust-target: aarch64-apple-darwin
+            exe: ''
+            smoke: full
+          - target-dir: darwin-x64
+            os: macos-latest
+            rust-target: x86_64-apple-darwin
+            exe: ''
+            smoke: none
+            cross: true
+          - target-dir: linux-x64
+            os: ubuntu-latest
+            rust-target: x86_64-unknown-linux-gnu
+            exe: ''
+            smoke: full
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable + таргет матрицы)
+        run: rustup target add ${{ matrix.rust-target }}
+
+      - name: Fetch pinned tinyasr revision (codeload-тарбол, native/README.md)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p engine/tinyasr
+          curl -sSL --retry 3 \
+            "https://codeload.github.com/dkaraush/tinyasr/tar.gz/c2e03f26442ab2e4b9e14c3919a85eede2f86d84" \
+            | tar -xz --strip-components=1 -C engine/tinyasr
+          test -f engine/tinyasr/Cargo.toml
+
+      - name: Build adapter (release)
+        shell: bash
+        working-directory: native
+        run: cargo build --release --target ${{ matrix.rust-target }}
+
+      - name: Place binary in packaged-layout (native/bin/<target-dir>)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "native/bin/${{ matrix.target-dir }}"
+          cp "native/target/${{ matrix.rust-target }}/release/tinyasr-adapter${{ matrix.exe }}" \
+             "native/bin/${{ matrix.target-dir }}/tinyasr-adapter${{ matrix.exe }}"
+
+      # Verify: darwin-x64 cross-компилируется на arm64-раннере — бинарник обязан
+      # быть настоящим Mach-O x86_64 (имитация/native-запрет, тикет #16).
+      - name: Verify cross-build architecture (darwin-x64)
+        if: matrix.cross == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          info="$(file "native/bin/${{ matrix.target-dir }}/tinyasr-adapter")"
+          echo "$info"
+          echo "$info" | grep -q 'x86_64'
+
+      # Windows: дёшево и детерминированно — бинарник запускается и соблюдает
+      # контракт ошибки (код 1, JSON {"error": ...} в stdout), без моделей.
+      - name: Sanity check binary (win32-x64)
+        if: matrix.target-dir == 'win32-x64'
+        shell: bash
+        run: |
+          set -uo pipefail
+          out="./native/bin/${{ matrix.target-dir }}/tinyasr-adapter.exe"
+          code=0
+          stdout="$("$out" 2>/dev/null)" || code=$?
+          echo "exit=$code; stdout: $stdout"
+          if [ "$code" -ne 1 ]; then echo "FAIL: ожидался код 1 (без аргументов), получен $code"; exit 1; fi
+          echo "$stdout" | grep -q '"error"' || { echo "FAIL: в stdout нет JSON-ошибки"; exit 1; }
+          echo 'PASS: win32-x64 бинарник запускается, контракт ошибки соблюдён'
+
+      # Smoke-прогон собранного бинарника: загрузка моделей (закреплённая ревизия,
+      # sha256) + распознавание золотой фикстуры (пути ru и auto) — test/native/ci-smoke.sh.
+      - name: Smoke test (модели + золотая фикстура)
+        if: matrix.smoke == 'full'
+        shell: bash
+        run: |
+          bash test/native/ci-smoke.sh \
+            --adapter "native/target/${{ matrix.rust-target }}/release/tinyasr-adapter${{ matrix.exe }}" \
+            --convert "native/target/${{ matrix.rust-target }}/release/wav-convert${{ matrix.exe }}"
+
+      - name: Upload artifact (packaged-layout)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinyasr-adapter-${{ matrix.target-dir }}
+          path: native/bin/${{ matrix.target-dir }}/
+          if-no-files-found: error

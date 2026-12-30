@@ -22,7 +22,7 @@
  *   --out <dir>        каталог артефактов (по умолчанию <root>/dist);
  *   --require-all      релизный прогон: упасть, если найден не весь четыре
  *                      таргета packaged-layout. Бинарники собирает CI
- *                      (.github/workflows/ci.yml, тикет #16); локально
+ *                      (.github/workflows/native-build.yml, тикет #16); локально
  *                      native/bin пуст — полный релизный прогон это зона #21.
  */
 import { createHash } from 'node:crypto';
@@ -175,7 +175,7 @@ export async function packRelease(options = {}) {
   if (options.requireAllTargets === true && missing.length > 0) {
     throw new Error(
       `Релизная упаковка требует все четыре таргета packaged-layout; отсутствуют: ${missing.join(', ')}. `
-      + 'Бинарники собирает CI (.github/workflows/ci.yml, тикет #16) — прогоните релиз на CI-артефактах.');
+      + 'Бинарники собирает CI (.github/workflows/native-build.yml, тикет #16) — прогоните релиз на CI-артефактах.');
   }
 
   // Состав архива: files-покрытие манифеста + все найденные бинарники
