@@ -14,10 +14,90 @@ window.__ModuleLoader__.load({
   factory(require) {
     // Дубликат STYLE_ID из lib/popup-scheme.js.
     const STYLE_ID = 'dsh-tinyasr-voice-popup-scheme';
-    // Дубликат buildCssRule() из lib/popup-scheme.js (v2: маркер тёмной темы).
-    const CSS_RULE = 'body[data-ds-dark-theme] label > select, body[data-ds-dark-theme] #voice-input-device { color-scheme: dark; }';
+    // Дубликат buildCssRule() из lib/popup-scheme.js (v3: маркер тёмной темы + явный фон popup).
+    const CSS_RULE = 'body[data-ds-dark-theme] label > select, body[data-ds-dark-theme] #voice-input-device { color-scheme: dark; background-color: var(--dsw-static-neutral-850, rgb(33, 33, 35)); } body[data-ds-dark-theme] label > select option, body[data-ds-dark-theme] #voice-input-device option { background-color: var(--dsw-static-neutral-850, rgb(33, 33, 35)); color: var(--dsw-static-neutral-100, rgb(245, 245, 245)); }';
     // Дубликат LABEL_SEPARATOR из lib/language-names.js.
     const SEPARATOR = ' — ';
+    // Дубликат FALLBACK_NAMES из lib/language-names.js: снапшот русских имён
+    // всех 75 кодов каталога — последний резерв, когда Intl.DisplayNames
+    // сборки браузера не вернул имя кода (mode-of-failure issue #10: 'ba').
+    const FALLBACK_NAMES = Object.freeze({
+      'af': 'африкаанс',
+      'am': 'амхарский',
+      'ar': 'арабский',
+      'as': 'ассамский',
+      'az': 'азербайджанский',
+      'ba': 'башкирский',
+      'be': 'белорусский',
+      'bg': 'болгарский',
+      'bn': 'бенгальский',
+      'bs': 'боснийский',
+      'cs': 'чешский',
+      'da': 'датский',
+      'de': 'немецкий',
+      'el': 'греческий',
+      'en': 'английский',
+      'es': 'испанский',
+      'et': 'эстонский',
+      'fa': 'персидский',
+      'fi': 'финский',
+      'fr': 'французский',
+      'gu': 'гуджарати',
+      'he': 'иврит',
+      'hi': 'хинди',
+      'hr': 'хорватский',
+      'hu': 'венгерский',
+      'hy': 'армянский',
+      'id': 'индонезийский',
+      'is': 'исландский',
+      'it': 'итальянский',
+      'ja': 'японский',
+      'ka': 'грузинский',
+      'kk': 'казахский',
+      'km': 'кхмерский',
+      'kn': 'каннада',
+      'ko': 'корейский',
+      'ku': 'курдский',
+      'ky': 'киргизский',
+      'lo': 'лаосский',
+      'lt': 'литовский',
+      'lv': 'латышский',
+      'mk': 'македонский',
+      'ml': 'малаялам',
+      'mn': 'монгольский',
+      'mr': 'маратхи',
+      'ms': 'малайский',
+      'my': 'бирманский',
+      'nb': 'норвежский букмол',
+      'nl': 'нидерландский',
+      'nn': 'нюнорск',
+      'no': 'норвежский',
+      'or': 'ория',
+      'pa': 'панджаби',
+      'pl': 'польский',
+      'pt': 'португальский',
+      'ro': 'румынский',
+      'ru': 'русский',
+      'si': 'сингальский',
+      'sk': 'словацкий',
+      'sl': 'словенский',
+      'sq': 'албанский',
+      'sr': 'сербский',
+      'sv': 'шведский',
+      'ta': 'тамильский',
+      'te': 'телугу',
+      'tg': 'таджикский',
+      'th': 'тайский',
+      'tk': 'туркменский',
+      'tr': 'турецкий',
+      'tt': 'татарский',
+      'uk': 'украинский',
+      'ur': 'урду',
+      'uz': 'узбекский',
+      'vi': 'вьетнамский',
+      'yue': 'кантонский',
+      'zh': 'китайский',
+    });
     return {
       // Сервисы не обязательны: v2 не зависит от сервиса темы (чистое CSS).
       inject: [],
@@ -50,12 +130,17 @@ window.__ModuleLoader__.load({
           // requestAnimationFrame: переписывание переживает React-рендеры, а
           // собственные изменения не зацикливают (после rewrite текст не равен
           // коду).
+          // Имя из Intl.DisplayNames языка UI; при пустом ответе сборки —
+          // снапшот FALLBACK_NAMES (mode-of-failure issue #10: голый 'ba').
           const safeName = (displayNames, code) => {
+            let name;
             try {
-              return displayNames ? displayNames.of(code) : undefined;
+              name = displayNames ? displayNames.of(code) : undefined;
             } catch {
-              return undefined;
+              name = undefined;
             }
+            if (!name || name === code) name = FALLBACK_NAMES[code];
+            return name && name !== code ? name : undefined;
           };
           let frame = 0;
           const rewrite = () => {
