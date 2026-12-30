@@ -135,3 +135,65 @@ test('smoke-скрипт: ревизия и sha256 моделей совпада
   assert.ok(script.includes(expected), 'ci-smoke.sh не сверяет текст с эталоном золотой фикстуры');
   assert.ok(script.includes('10221250944584729444.wav'), 'ci-smoke.sh не использует золотую фикстуру');
 });
+
+// ---------------------------------------------------------------------------
+// Релизный workflow (тикет #21, спека #13): один тег v* запускает сборку четырёх
+// бинарников (переиспользуемая матрица native-build.yml), упаковку .tgz +
+// SHA256SUMS.txt (--require-all), публикацию npm-пакета (секрет NPM_TOKEN) и
+// GitHub Release с ассетами БЕЗ версии в имени (протокол latest/download).
+// Контракт проверяется как текст — без YAML-парсера в node-suite (конвенция
+// этого файла); имена ассетов выводятся из package.json (упаковщик называет
+// архив `${pkg.name}.tgz`), поэтому смена имени пакета красит guard вместе
+// с workflow, а не расходится молча.
+// ---------------------------------------------------------------------------
+const RELEASE_WORKFLOW_REL = '.github/workflows/release.yml';
+const pkgManifest = JSON.parse(read('package.json'));
+
+test('release: workflow существует и триггерится тегом v* (push.tags)', () => {
+  assert.ok(existsSync(join(ROOT, RELEASE_WORKFLOW_REL)),
+    `нет ${RELEASE_WORKFLOW_REL} (тикет #21)`);
+  const wf = read(RELEASE_WORKFLOW_REL);
+  assert.match(wf, /on:[\s\S]*?push:[\s\S]*?tags:[\s\S]*?-\s*'v\*'/,
+    'release.yml не триггерится тегом v* (push.tags: \'v*\')');
+});
+
+test('release: сборка бинарников — через native-build.yml, артефакты в packaged-layout', () => {
+  const wf = read(RELEASE_WORKFLOW_REL);
+  assert.ok(wf.includes('uses: ./.github/workflows/native-build.yml'),
+    'release.yml не вызывает native-build.yml (дублирование матрицы исключено)');
+  for (const target of TARGETS) {
+    assert.ok(wf.includes(`tinyasr-adapter-${target}`),
+      `release.yml не скачивает артефакт tinyasr-adapter-${target}`);
+    assert.ok(wf.includes(`path: native/bin/${target}`),
+      `release.yml не раскладывает ${target} в packaged-layout native/bin/${target}`);
+  }
+});
+
+test('release: упаковка вызывает упаковщик с --require-all (релизный прогон)', () => {
+  const wf = read(RELEASE_WORKFLOW_REL);
+  assert.ok(wf.includes('node scripts/pack-release.mjs --require-all'),
+    'release.yml не вызывает упаковщик с --require-all (scripts/pack-release.mjs, #17)');
+});
+
+test('release: публикация npm использует секрет NPM_TOKEN', () => {
+  const wf = read(RELEASE_WORKFLOW_REL);
+  assert.ok(wf.includes('secrets.NPM_TOKEN'),
+    'release.yml не использует secrets.NPM_TOKEN (публикация под личным аккаунтом)');
+  assert.ok(wf.includes('NODE_AUTH_TOKEN'),
+    'release.yml не передаёт NODE_AUTH_TOKEN (аутентификация npm-реестра)');
+});
+
+test('release: GitHub Release с ассетами без версии в имени (протокол спеки #13)', () => {
+  const wf = read(RELEASE_WORKFLOW_REL);
+  assert.ok(wf.includes(`dist/${pkgManifest.name}.tgz`),
+    `release.yml не прикрепляет ассет dist/${pkgManifest.name}.tgz (имя без версии)`);
+  assert.ok(wf.includes('dist/SHA256SUMS.txt'),
+    'release.yml не прикрепляет ассет dist/SHA256SUMS.txt');
+  assert.ok(wf.includes('gh release create'),
+    'release.yml не создаёт GitHub Release (gh release create)');
+  assert.match(wf, /permissions:\s*\n\s+contents:\s*write/,
+    'release.yml не даёт permissions: contents: write (публикация Release)');
+  // Имя тега/версии не должно попадать в имя файла ассета — протокол «без версии».
+  assert.ok(!/ref_name[^\n]*\.tgz/.test(wf),
+    'в имени ассета замечена интерполяция тега/версии — протокол «без версии» нарушен');
+});
