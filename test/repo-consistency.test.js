@@ -47,6 +47,12 @@ test('version: package.json совпадает со статусом README', ()
   assert.equal(pkg.version, match[1]);
 });
 
+test('engines: пакет требует DSH ^0.4.0-rc.1 (тикет #15, спека #13)', () => {
+  // Контракт спеки #13 (Implementation Decisions): целевая версия — ^0.4.0-rc.1;
+  // покрывает rc.1 и финальный 0.4.0, 0.3.x отклоняется хостом с точным требованием.
+  assert.equal(pkg.engines?.dsh, '^0.4.0-rc.1');
+});
+
 test('files: рантайм-замыкание импортов покрыто package.json files', () => {
   const files = pkg.files ?? [];
   const covered = (rel) => files.some((entry) =>

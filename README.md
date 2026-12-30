@@ -20,7 +20,7 @@
 
 ## Установка (чистая установка с нуля, Windows x64)
 
-1. **Требования**: Windows x64; DSH (`engines.dsh ^0.3.0-rc.5`); для сборки адаптера — Rust (stable-x86_64-pc-windows-msvc) и VS Build Tools с MSVC (проверено на Build Tools 18 / MSVC 14.51, Rust 1.101.0); для тестов — Node.js ≥ 22.15 (в дистрибутиве DSH есть встроенный рантайм: `<установка DSH>\resources\runtime\primary-runtime\dependencies\node\bin\node.exe`).
+1. **Требования**: Windows x64; DSH (`engines.dsh ^0.4.0-rc.1`); для сборки адаптера — Rust (stable-x86_64-pc-windows-msvc) и VS Build Tools с MSVC (проверено на Build Tools 18 / MSVC 14.51, Rust 1.101.0); для тестов — Node.js ≥ 22.15 (в дистрибутиве DSH есть встроенный рантайм: `<установка DSH>\resources\runtime\primary-runtime\dependencies\node\bin\node.exe`).
 2. **Получите репозиторий**: клонируйте (или скопируйте) репозиторий в произвольный каталог — это корень плагина.
 3. **Соберите нативный адаптер** (один раз): см. раздел «Нативный адаптер» ниже и команды в `native\README.md` (клон tinyasr закреплённой ревизии + `vcvars64` + `cargo build --release`).
 4. **Установите пакет в профиль**: в сессии DSH вызовите `plugin_manager` с action=`install_bundle` и целевым каталогом — корнем репозитория (описание формата бандла — в тикете #2; манифест `package.json` + `cordis.patch.yml`). Важно: junction-линк в `node_modules` профиля плагин **не активирует** — активация только через `install_bundle`.
