@@ -98,6 +98,87 @@ window.__ModuleLoader__.load({
       'yue': 'кантонский',
       'zh': 'китайский',
     });
+    // Дубликат FALLBACK_NAMES_EN из lib/language-names.js: паритетный
+    // английский снапшот тех же 75 кодов — для не-русских локалей UI (дыра ICU
+    // сборки может быть по данным, а не по локали: наблюдённый 'ba' во всех
+    // локалях Electron-сборки пользователя).
+    const FALLBACK_NAMES_EN = Object.freeze({
+      'af': 'Afrikaans',
+      'am': 'Amharic',
+      'ar': 'Arabic',
+      'as': 'Assamese',
+      'az': 'Azerbaijani',
+      'ba': 'Bashkir',
+      'be': 'Belarusian',
+      'bg': 'Bulgarian',
+      'bn': 'Bangla',
+      'bs': 'Bosnian',
+      'cs': 'Czech',
+      'da': 'Danish',
+      'de': 'German',
+      'el': 'Greek',
+      'en': 'English',
+      'es': 'Spanish',
+      'et': 'Estonian',
+      'fa': 'Persian',
+      'fi': 'Finnish',
+      'fr': 'French',
+      'gu': 'Gujarati',
+      'he': 'Hebrew',
+      'hi': 'Hindi',
+      'hr': 'Croatian',
+      'hu': 'Hungarian',
+      'hy': 'Armenian',
+      'id': 'Indonesian',
+      'is': 'Icelandic',
+      'it': 'Italian',
+      'ja': 'Japanese',
+      'ka': 'Georgian',
+      'kk': 'Kazakh',
+      'km': 'Khmer',
+      'kn': 'Kannada',
+      'ko': 'Korean',
+      'ku': 'Kurdish',
+      'ky': 'Kyrgyz',
+      'lo': 'Lao',
+      'lt': 'Lithuanian',
+      'lv': 'Latvian',
+      'mk': 'Macedonian',
+      'ml': 'Malayalam',
+      'mn': 'Mongolian',
+      'mr': 'Marathi',
+      'ms': 'Malay',
+      'my': 'Burmese',
+      'nb': 'Norwegian Bokmål',
+      'nl': 'Dutch',
+      'nn': 'Norwegian Nynorsk',
+      'no': 'Norwegian',
+      'or': 'Odia',
+      'pa': 'Punjabi',
+      'pl': 'Polish',
+      'pt': 'Portuguese',
+      'ro': 'Romanian',
+      'ru': 'Russian',
+      'si': 'Sinhala',
+      'sk': 'Slovak',
+      'sl': 'Slovenian',
+      'sq': 'Albanian',
+      'sr': 'Serbian',
+      'sv': 'Swedish',
+      'ta': 'Tamil',
+      'te': 'Telugu',
+      'tg': 'Tajik',
+      'th': 'Thai',
+      'tk': 'Turkmen',
+      'tr': 'Turkish',
+      'tt': 'Tatar',
+      'uk': 'Ukrainian',
+      'ur': 'Urdu',
+      'uz': 'Uzbek',
+      'vi': 'Vietnamese',
+      'yue': 'Cantonese',
+      'zh': 'Chinese',
+    });
     return {
       // Сервисы не обязательны: v2 не зависит от сервиса темы (чистое CSS).
       inject: [],
@@ -131,10 +212,13 @@ window.__ModuleLoader__.load({
           // собственные изменения не зацикливают (после rewrite текст не равен
           // коду).
           // Лестница источников имени (дубликат resolveLanguageName из
-          // lib/language-names.js): локаль UI → ru-снапшот (только для ru-UI,
-          // mode-of-failure issue #10: голый 'ba') → 'en' → голый код.
+          // lib/language-names.js): локаль UI → снапшот по семейству локали
+          // (ru-карта для ru UI, en-карта для остальных; mode-of-failure
+          // issue #10: голый 'ba' при дыре ICU сборки) → голый код.
           const isRussianLocale = (locale) =>
             typeof locale === 'string' && locale.trim().toLowerCase().startsWith('ru');
+          const fallbackNames = (locale) =>
+            isRussianLocale(locale) ? FALLBACK_NAMES : FALLBACK_NAMES_EN;
           const safeOf = (displayNames, code) => {
             try {
               return displayNames ? displayNames.of(code) : undefined;
@@ -142,10 +226,11 @@ window.__ModuleLoader__.load({
               return undefined;
             }
           };
-          const resolveName = (code, locale, displayNames, enNames) => {
+          const resolveName = (code, locale, displayNames) => {
             let name = safeOf(displayNames, code);
-            if ((!name || name === code) && isRussianLocale(locale)) name = FALLBACK_NAMES[code];
-            if (!name || name === code) name = safeOf(enNames, code);
+            if ((!name || name === code) && typeof locale === 'string' && locale.trim() !== '') {
+              name = fallbackNames(locale)[code];
+            }
             return name && name !== code ? name : undefined;
           };
           let frame = 0;
@@ -164,17 +249,12 @@ window.__ModuleLoader__.load({
               }
             }
             const displayNames = displayNamesForLazy(locale);
-            // 'en' — читаемый резерв лестницы; не создаём instance, когда UI
-            // и так на en (тогда шаг 'en' совпадает с шагом локали UI).
-            const enNames = locale.trim().toLowerCase().startsWith('en')
-              ? null
-              : displayNamesForLazy('en');
             diag.locale = locale;
             diag.rewrites += 1;
             for (const option of document.querySelectorAll('select option')) {
               const text = option.textContent;
               if (typeof text === 'string' && text.trim() === option.value && option.value !== '') {
-                const name = resolveName(option.value, locale, displayNames, enNames);
+                const name = resolveName(option.value, locale, displayNames);
                 if (name) option.textContent = `${option.value}${SEPARATOR}${name}`;
               }
             }

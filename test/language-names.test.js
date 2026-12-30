@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 
 import {
   LABEL_SEPARATOR, FALLBACK_LOCALE, needsRewrite, pickLocale, displayNamesFor, languageLabel,
-  resolveLanguageName, isRussian, FALLBACK_NAMES,
+  resolveLanguageName, isRussian, FALLBACK_NAMES, FALLBACK_NAMES_EN,
 } from '../lib/language-names.js';
 
 test('needsRewrite: только когда текст равен коду', () => {
@@ -60,28 +60,30 @@ test('isRussian: гейт снапшота только для ru-локалей
   assert.equal(isRussian(null), false);
 });
 
-test('resolveLanguageName: локальная лестница — ru-снапшот за гейтом, резерв en', () => {
+test('resolveLanguageName: локальная лестница — снапшот по семейству локали', () => {
   const dnEn = displayNamesFor('en');
   const hole = { of: () => undefined }; // дыра ICU сборки браузера (случай 'ba')
-  // ru UI + дыра ICU → снапшот (русские имена), до шага en.
+  // ru UI + дыра ICU → ru-снапшот.
   assert.equal(resolveLanguageName('ba', 'ru', hole), 'башкирский');
-  // ru UI + дыра в ru, но en покрывает → ru-снапшот приоритетнее en.
-  assert.equal(resolveLanguageName('ba', 'ru-RU', hole, dnEn), 'башкирский');
-  // не-русский UI + дыра ICU → никогда русское имя: резерв en.
-  assert.equal(resolveLanguageName('ba', 'de', hole, dnEn), 'Bashkir');
-  // не-русский UI + дыра в обоих резервах → undefined (голый код), не русское имя.
-  assert.equal(resolveLanguageName('ba', 'de', hole, hole), undefined);
-  // без локали гейт выключен: снапшот не утекает в неопределённый UI.
-  assert.equal(resolveLanguageName('ba', null, hole, hole), undefined);
-  // живая ICU локали UI приоритетнее всех резервов.
-  assert.equal(resolveLanguageName('de', 'en', dnEn, hole), 'German');
+  assert.equal(resolveLanguageName('ba', 'ru-RU', hole), 'башкирский');
+  // не-русский UI + дыра ICU → en-снапшот, никогда русское имя.
+  assert.equal(resolveLanguageName('ba', 'de', hole), 'Bashkir');
+  assert.equal(resolveLanguageName('ba', 'en', hole), 'Bashkir');
+  // код вне снапшота → undefined (голый код), в любой локали.
+  assert.equal(resolveLanguageName('xx', 'de', hole), undefined);
+  assert.equal(resolveLanguageName('xx', 'ru', hole), undefined);
+  // без локали гейт выключен: снапшот не включается (старый контракт).
+  assert.equal(resolveLanguageName('ba', null, hole), undefined);
+  // живая ICU локали UI приоритетнее снапшота.
+  assert.equal(resolveLanguageName('de', 'en', dnEn), 'German');
 });
 
 test('languageLabel c локалью: подпись по лестнице, без имени — голый код', () => {
   const hole = { of: () => undefined };
   assert.equal(languageLabel('ba', hole, 'ru'), `ba${LABEL_SEPARATOR}башкирский`);
-  assert.equal(languageLabel('ba', hole, 'de'), 'ba');
+  assert.equal(languageLabel('ba', hole, 'de'), `ba${LABEL_SEPARATOR}Bashkir`);
   // Контракт без локали (старые вызовы): резерв — код, снапшот не включается.
   assert.equal(languageLabel('de', null), 'de');
   assert.ok(FALLBACK_NAMES.ba === 'башкирский');
+  assert.ok(FALLBACK_NAMES_EN.ba === 'Bashkir');
 });
