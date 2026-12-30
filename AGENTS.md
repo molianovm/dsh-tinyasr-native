@@ -1,4 +1,4 @@
-# dsh-tinyasr-voice — указатели для агентов
+# dsh-tinyasr-native — указатели для агентов
 
 - Тесты: `node --test "test/**/*.test.js"` (или `npm test`); guard согласованности репо: `test/repo-consistency.test.js`; CI: `.github/workflows/ci.yml`.
 - Очистка worktree'ов после слияния: `scripts/cleanup-worktrees.ps1` (безопасный порядок: junction → worktree → ветки явно); gotcha установки: junction профиля — README, «Частые проблемы».

@@ -1,4 +1,4 @@
-# dsh-tinyasr-voice — локальный голосовой ввод через tinyasr.
+# dsh-tinyasr-native — локальный голосовой ввод через tinyasr.
 # Host + клиентская половина (тикет #9): host-часть регистрирует провайдера
 # распознавания `tinyasr-voice` в штатном реестре `speechToText`; client-часть —
 # popup-workaround `color-scheme` для штатных селектов голосового UI в тёмной
@@ -6,5 +6,5 @@
 # Официальный бандл voice-input не патчится.
 - insert:
     - id: tinyasr-voice
-      name: dsh-tinyasr-voice
+      name: dsh-tinyasr-native
       config: {}

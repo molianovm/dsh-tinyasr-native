@@ -1,4 +1,4 @@
-# dsh-tinyasr-voice
+# dsh-tinyasr-native
 
 Локальный голосовой ввод для DeepSeek Harness на русском (и других языках) через [tinyasr](https://github.com/dkaraush/tinyasr) — движок распознавания речи от Telegram (Apache-2.0, 75 языков). Аудио **не покидает** вашу машину.
 
@@ -20,7 +20,7 @@
 
 ## Установка (чистая установка с нуля, Windows x64)
 
-1. **Требования**: Windows x64; DSH (`engines.dsh ^0.3.0-rc.5`); для сборки адаптера — Rust (stable-x86_64-pc-windows-msvc) и VS Build Tools с MSVC (проверено на Build Tools 18 / MSVC 14.51, Rust 1.101.0); для тестов — Node.js ≥ 22.15 (в дистрибутиве DSH есть встроенный рантайм: `<установка DSH>\resources\runtime\primary-runtime\dependencies\node\bin\node.exe`).
+1. **Требования**: Windows x64; DSH (`engines.dsh ^0.4.0-rc.1`); для сборки адаптера — Rust (stable-x86_64-pc-windows-msvc) и VS Build Tools с MSVC (проверено на Build Tools 18 / MSVC 14.51, Rust 1.101.0); для тестов — Node.js ≥ 22.15 (в дистрибутиве DSH есть встроенный рантайм: `<установка DSH>\resources\runtime\primary-runtime\dependencies\node\bin\node.exe`).
 2. **Получите репозиторий**: клонируйте (или скопируйте) репозиторий в произвольный каталог — это корень плагина.
 3. **Соберите нативный адаптер** (один раз): см. раздел «Нативный адаптер» ниже и команды в `native\README.md` (клон tinyasr закреплённой ревизии + `vcvars64` + `cargo build --release`).
 4. **Установите пакет в профиль**: в сессии DSH вызовите `plugin_manager` с action=`install_bundle` и целевым каталогом — корнем репозитория (описание формата бандла — в тикете #2; манифест `package.json` + `cordis.patch.yml`). Важно: junction-линк в `node_modules` профиля плагин **не активирует** — активация только через `install_bundle`.
@@ -84,7 +84,7 @@ $env:TINYASR_E2E = '1'; node --test test/provider-real.test.js
 | Раскрытый список языка/устройства белый в тёмной теме | См. «Известные проблемы DSH» ниже — workaround плагина (v2, чистое CSS по маркеру темы), требуется перезапуск DSH. |
 | Языки в списке отображаются сырыми кодами (af, de, …) | Официальный пакет именует только 11 UI-языков; enhancement плагина переписывает остальные в «код — имя» на языке UI (issue #10), требуется перезапуск DSH. |
 | Тесты падают с `ENOTEMPTY` при удалении временных каталогов | Гонка cleanup с антивирусом/индексатором Windows. В suite заведён детерминированный cleanup с повтором (`rmrf`, тикет #7): единичный повторный прогон осмыслен, систематические падения — фактор среды (антивирус, удерживающий хендлы). |
-| `install_bundle` → `already-installed`, но провайдера нет в списке голосового ввода | Junction профиля указывает на удалённый каталог (старый worktree): запись в package.json есть, bundle не регистрируется. Выполните `remove_bundle` для `dsh-tinyasr-voice`, затем `install_bundle` из корня репозитория. |
+| `install_bundle` → `already-installed`, но провайдера нет в списке голосового ввода | Junction профиля указывает на удалённый каталог (старый worktree): запись в package.json есть, bundle не регистрируется. Выполните `remove_bundle` для `dsh-tinyasr-native`, затем `install_bundle` из корня репозитория. |
 
 ## Известные ограничения
 
@@ -102,7 +102,7 @@ $env:TINYASR_E2E = '1'; node --test test/provider-real.test.js
 
 **Причина:** официальный пакет задаёт селектам `background: transparent; color: inherit`, но не задаёт `color-scheme`; Chromium рисует popup нативного `<select>` на светлом холсте, а цвет текста опций наследуется светлый из тёмной темы → белый по белому.
 
-**Workaround (здесь, [issue #9](https://github.com/molianovm/dsh-tinyasr-voice/issues/9), v3 после [issue #10](https://github.com/molianovm/dsh-tinyasr-voice/issues/10)):** client-половина плагина (`client.js`, чистая логика — `lib/popup-scheme.js`) внедряет CSS-правило, скоупленное маркером тёмной темы DSH `body[data-ds-dark-theme]` (дизайн-система пакета `dsh-client-ui-theme`): `color-scheme: dark` плюс явный непровзрачный тёмный фон селекту и его `<option>` (статические токены палитры `--dsw-static-neutral-850`/`--dsw-static-neutral-100` с rgb-фолбэками). Стиль живёт в документе постоянно, переключение темы отслеживается самим селектором, в светлой теме правило не срабатывает. История версий: v1 синхронизировалась с сервисом темы и в браузере ненадёжно молчала (сервис может быть не доступен на момент apply клиентской половины) → v2: чистое CSS без JS-синхронизации; у v2 одного `color-scheme` не хватило — Chromium берёт холст popup нативного `<select>` из вычисленного фона селекта, а у официального пакета там `background: transparent`, поэтому popup оставался белым → v3: явный фон и покраска опций. Требуется перезапуск DSH после установки.
+**Workaround (здесь, [issue #9](https://github.com/molianovm/dsh-tinyasr-native/issues/9), v3 после [issue #10](https://github.com/molianovm/dsh-tinyasr-native/issues/10)):** client-половина плагина (`client.js`, чистая логика — `lib/popup-scheme.js`) внедряет CSS-правило, скоупленное маркером тёмной темы DSH `body[data-ds-dark-theme]` (дизайн-система пакета `dsh-client-ui-theme`): `color-scheme: dark` плюс явный непровзрачный тёмный фон селекту и его `<option>` (статические токены палитры `--dsw-static-neutral-850`/`--dsw-static-neutral-100` с rgb-фолбэками). Стиль живёт в документе постоянно, переключение темы отслеживается самим селектором, в светлой теме правило не срабатывает. История версий: v1 синхронизировалась с сервисом темы и в браузере ненадёжно молчала (сервис может быть не доступен на момент apply клиентской половины) → v2: чистое CSS без JS-синхронизации; у v2 одного `color-scheme` не хватило — Chromium берёт холст popup нативного `<select>` из вычисленного фона селекта, а у официального пакета там `background: transparent`, поэтому popup оставался белым → v3: явный фон и покраска опций. Требуется перезапуск DSH после установки.
 
 **Диагностика клиентской половины:** состояние видно в браузере — `window.__DSH_TINYASR_VOICE_DIAG` (внедрён ли стиль, счётчик переписываний имён, locale, ошибки) и `document.documentElement.dataset.tinyasrVoiceClient` (`ready` | `error:…`). Host-канал для сторонних клиентских плагинов без typert remote spec апстрима не открыт, поэтому диагностика передаётся скриншотом или paste из консоли браузера.
 
