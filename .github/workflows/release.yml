@@ -1,0 +1,122 @@
+name: release
+
+# Релиз по тегу v* (тикет #21, спека #13): один тег запускает цепочку
+#   сборка четырёх бинарников (переиспользуемая матрица native-build.yml, #16)
+#   → скачивание CI-артефактов в packaged-layout → упаковка .tgz + SHA256SUMS.txt
+#     (scripts/pack-release.mjs --require-all, #17)
+#   → публикация npm-пакета dsh-tinyasr-native (секрет NPM_TOKEN, личный аккаунт)
+#   → GitHub Release с ассетами БЕЗ версии в имени (dsh-tinyasr-native.tgz +
+#     SHA256SUMS.txt) — протокол «без версии» спеки #13: URL
+#     releases/latest/download не протухает на каждый релиз.
+# Guard'ы контракта — test/ci-workflow.test.js (секция release).
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  # Матрица сборки Нативного адаптера — тот же переиспользуемый workflow, что
+  # и у ci.yml (единый источник матрицы; дублирование исключено, тикет #21).
+  # Артефакты: tinyasr-adapter-<platform>-<arch> в packaged-layout.
+  native:
+    name: native (build matrix)
+    uses: ./.github/workflows/native-build.yml
+
+  # Упаковка релизного артефакта: CI-артефакты → packaged-layout
+  # native/bin/<platform>-<arch>/tinyasr-adapter[.exe] (путь читает резолвер,
+  # #14) → dist/dsh-tinyasr-native.tgz + dist/SHA256SUMS.txt (--require-all:
+  # упасть, если найден не весь четыре таргета).
+  package:
+    name: package (tarball + SHA256SUMS)
+    needs: native
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # download-artifact@v4 с pattern кладёт каждый артефакт в подкаталог со
+      # своим именем — скачиваем каждый в каталог своего таргета packaged-layout.
+      - uses: actions/download-artifact@v4
+        with:
+          name: tinyasr-adapter-win32-x64
+          path: native/bin/win32-x64
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: tinyasr-adapter-darwin-arm64
+          path: native/bin/darwin-arm64
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: tinyasr-adapter-darwin-x64
+          path: native/bin/darwin-x64
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: tinyasr-adapter-linux-x64
+          path: native/bin/linux-x64
+
+      - name: Pack release (dist/dsh-tinyasr-native.tgz + SHA256SUMS.txt)
+        run: node scripts/pack-release.mjs --require-all
+
+      - name: Upload release dist (tarball + sums)
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: dist/
+          if-no-files-found: error
+
+  # Публикация npm-пакета под личным аккаунтом автора: секрет NPM_TOKEN
+  # (создаётся пользователем: gh secret set NPM_TOKEN). Печатается тот же
+  # .tgz, что и в GitHub Release — опубликованное совпадает с артефактом.
+  publish:
+    name: npm publish
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download release dist
+        uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+
+      - name: npm publish (tarball from package job)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish "dist/dsh-tinyasr-native.tgz"
+
+  # GitHub Release по тегу: ассеты без версии в имени (протокол спеки #13 —
+  # URL releases/latest/download для записи Каталога).
+  release:
+    name: GitHub Release
+    needs: [package, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download release dist
+        uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Create GitHub Release (assets without version in name)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" \
+            "dist/dsh-tinyasr-native.tgz" \
+            "dist/SHA256SUMS.txt" \
+            --title "${{ github.ref_name }}" \
+            --generate-notes
