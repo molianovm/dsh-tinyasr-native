@@ -1,7 +1,6 @@
 {
   "name": "dsh-tinyasr-native",
   "version": "0.3.0",
-  "private": true,
   "description": "Local voice input for DeepSeek Harness through tinyasr: Russian, English and Ukrainian processed on the user's machine; audio never leaves it.",
   "type": "module",
   "main": "index.js",
