@@ -5,7 +5,9 @@ on:
 
 jobs:
   test:
-    runs-on: windows-latest
+    # Suite — чистый Node без нативной сборки; ubuntu-раннеры дают заметно
+    # короткую очередь (windows-latest зависал в queued 35+ минут, 2026-12-30).
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
