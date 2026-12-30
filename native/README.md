@@ -1,4 +1,4 @@
-# Нативный адаптер tinyasr (тикет #3, dsh-tinyasr-voice)
+# Нативный адаптер tinyasr (тикет #3, dsh-tinyasr-native)
 
 Нативный адаптер **локального движка распознавания** tinyasr под Windows x64 (MSVC):
 вход — WAV 16 kHz mono PCM16, выход — текст и метрики времени. Clean-room реализация поверх

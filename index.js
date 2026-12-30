@@ -1,5 +1,5 @@
 /**
- * dsh-tinyasr-voice — Host-часть плагина.
+ * dsh-tinyasr-native — Host-часть плагина.
  *
  * Регистрирует провайдера распознавания `tinyasr-voice` в штатном реестре
  * `ctx.speechToText` (пакет @deepseek-ai/dsh-experimental-speech-to-text).
@@ -13,7 +13,7 @@
  */
 import { createTinyAsrProvider } from './lib/tinyasr-provider.js';
 
-export const name = 'dsh-tinyasr-voice';
+export const name = 'dsh-tinyasr-native';
 export const inject = ['speechToText'];
 
 /** Идентификатор провайдера в реестре; выбран, чтобы не конфликтовать с `tinyasr-local` из dsh-tinyasr. */

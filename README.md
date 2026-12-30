@@ -1,4 +1,4 @@
-# dsh-tinyasr-voice
+# dsh-tinyasr-native
 
 Локальный голосовой ввод для DeepSeek Harness на русском (и других языках) через [tinyasr](https://github.com/dkaraush/tinyasr) — движок распознавания речи от Telegram (Apache-2.0, 75 языков). Аудио **не покидает** вашу машину.
 
@@ -84,7 +84,7 @@ $env:TINYASR_E2E = '1'; node --test test/provider-real.test.js
 | Раскрытый список языка/устройства белый в тёмной теме | См. «Известные проблемы DSH» ниже — workaround плагина (v2, чистое CSS по маркеру темы), требуется перезапуск DSH. |
 | Языки в списке отображаются сырыми кодами (af, de, …) | Официальный пакет именует только 11 UI-языков; enhancement плагина переписывает остальные в «код — имя» на языке UI (issue #10), требуется перезапуск DSH. |
 | Тесты падают с `ENOTEMPTY` при удалении временных каталогов | Гонка cleanup с антивирусом/индексатором Windows. В suite заведён детерминированный cleanup с повтором (`rmrf`, тикет #7): единичный повторный прогон осмыслен, систематические падения — фактор среды (антивирус, удерживающий хендлы). |
-| `install_bundle` → `already-installed`, но провайдера нет в списке голосового ввода | Junction профиля указывает на удалённый каталог (старый worktree): запись в package.json есть, bundle не регистрируется. Выполните `remove_bundle` для `dsh-tinyasr-voice`, затем `install_bundle` из корня репозитория. |
+| `install_bundle` → `already-installed`, но провайдера нет в списке голосового ввода | Junction профиля указывает на удалённый каталог (старый worktree): запись в package.json есть, bundle не регистрируется. Выполните `remove_bundle` для `dsh-tinyasr-native`, затем `install_bundle` из корня репозитория. |
 
 ## Известные ограничения
 
@@ -102,7 +102,7 @@ $env:TINYASR_E2E = '1'; node --test test/provider-real.test.js
 
 **Причина:** официальный пакет задаёт селектам `background: transparent; color: inherit`, но не задаёт `color-scheme`; Chromium рисует popup нативного `<select>` на светлом холсте, а цвет текста опций наследуется светлый из тёмной темы → белый по белому.
 
-**Workaround (здесь, [issue #9](https://github.com/molianovm/dsh-tinyasr-voice/issues/9), v3 после [issue #10](https://github.com/molianovm/dsh-tinyasr-voice/issues/10)):** client-половина плагина (`client.js`, чистая логика — `lib/popup-scheme.js`) внедряет CSS-правило, скоупленное маркером тёмной темы DSH `body[data-ds-dark-theme]` (дизайн-система пакета `dsh-client-ui-theme`): `color-scheme: dark` плюс явный непровзрачный тёмный фон селекту и его `<option>` (статические токены палитры `--dsw-static-neutral-850`/`--dsw-static-neutral-100` с rgb-фолбэками). Стиль живёт в документе постоянно, переключение темы отслеживается самим селектором, в светлой теме правило не срабатывает. История версий: v1 синхронизировалась с сервисом темы и в браузере ненадёжно молчала (сервис может быть не доступен на момент apply клиентской половины) → v2: чистое CSS без JS-синхронизации; у v2 одного `color-scheme` не хватило — Chromium берёт холст popup нативного `<select>` из вычисленного фона селекта, а у официального пакета там `background: transparent`, поэтому popup оставался белым → v3: явный фон и покраска опций. Требуется перезапуск DSH после установки.
+**Workaround (здесь, [issue #9](https://github.com/molianovm/dsh-tinyasr-native/issues/9), v3 после [issue #10](https://github.com/molianovm/dsh-tinyasr-native/issues/10)):** client-половина плагина (`client.js`, чистая логика — `lib/popup-scheme.js`) внедряет CSS-правило, скоупленное маркером тёмной темы DSH `body[data-ds-dark-theme]` (дизайн-система пакета `dsh-client-ui-theme`): `color-scheme: dark` плюс явный непровзрачный тёмный фон селекту и его `<option>` (статические токены палитры `--dsw-static-neutral-850`/`--dsw-static-neutral-100` с rgb-фолбэками). Стиль живёт в документе постоянно, переключение темы отслеживается самим селектором, в светлой теме правило не срабатывает. История версий: v1 синхронизировалась с сервисом темы и в браузере ненадёжно молчала (сервис может быть не доступен на момент apply клиентской половины) → v2: чистое CSS без JS-синхронизации; у v2 одного `color-scheme` не хватило — Chromium берёт холст popup нативного `<select>` из вычисленного фона селекта, а у официального пакета там `background: transparent`, поэтому popup оставался белым → v3: явный фон и покраска опций. Требуется перезапуск DSH после установки.
 
 **Диагностика клиентской половины:** состояние видно в браузере — `window.__DSH_TINYASR_VOICE_DIAG` (внедрён ли стиль, счётчик переписываний имён, locale, ошибки) и `document.documentElement.dataset.tinyasrVoiceClient` (`ready` | `error:…`). Host-канал для сторонних клиентских плагинов без typert remote spec апстрима не открыт, поэтому диагностика передаётся скриншотом или paste из консоли браузера.
 

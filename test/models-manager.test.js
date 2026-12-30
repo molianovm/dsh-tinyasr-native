@@ -159,7 +159,7 @@ test('defaultCacheRoot: каталог данных DSH, а не папка пл
   assert.equal(root, join(defaultSpeechDataRoot(), 'tinyasr', 'models'));
   assert.match(defaultSpeechDataRoot(), /[\\/]\.dsh[\\/]speech-to-text$/);
   // Папка плагина в путь кэша не входит.
-  assert.ok(!root.includes('dsh-tinyasr-voice'));
+  assert.ok(!root.includes('dsh-tinyasr-native'));
 });
 
 test('сбой сети → понятная ошибка network и повтор скачивает заново', async (t) => {

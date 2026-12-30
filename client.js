@@ -10,10 +10,10 @@
 // после перезапуска DSH пользователем (immediately: true грузит артефакт в
 // web-страницу при старте).
 window.__ModuleLoader__.load({
-  id: 'dsh-tinyasr-voice',
+  id: 'dsh-tinyasr-native',
   factory(require) {
     // Дубликат STYLE_ID из lib/popup-scheme.js.
-    const STYLE_ID = 'dsh-tinyasr-voice-popup-scheme';
+    const STYLE_ID = 'dsh-tinyasr-native-popup-scheme';
     // Дубликат buildCssRule() из lib/popup-scheme.js (v3: маркер тёмной темы + явный фон popup).
     const CSS_RULE = 'body[data-ds-dark-theme] label > select, body[data-ds-dark-theme] #voice-input-device { color-scheme: dark; background-color: var(--dsw-static-neutral-850, rgb(33, 33, 35)); } body[data-ds-dark-theme] label > select option, body[data-ds-dark-theme] #voice-input-device option { background-color: var(--dsw-static-neutral-850, rgb(33, 33, 35)); color: var(--dsw-static-neutral-100, rgb(245, 245, 245)); }';
     // Дубликат LABEL_SEPARATOR из lib/language-names.js.
@@ -284,7 +284,7 @@ window.__ModuleLoader__.load({
             diag.client = 'disposed';
             publish();
           };
-          }, 'dsh-tinyasr-voice: popup color-scheme + language names');
+          }, 'dsh-tinyasr-native: popup color-scheme + language names');
         } catch (failure) {
           diag.error = String(failure?.message ?? failure);
           diag.client = 'error';

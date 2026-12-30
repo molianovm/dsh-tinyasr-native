@@ -1,5 +1,5 @@
 {
-  "name": "dsh-tinyasr-voice",
+  "name": "dsh-tinyasr-native",
   "version": "0.3.0",
   "private": true,
   "description": "Local voice input for DeepSeek Harness through tinyasr: Russian, English and Ukrainian processed on the user's machine; audio never leaves it.",
@@ -45,6 +45,6 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/molianovm/dsh-tinyasr-voice.git"
+      "url": "git+https://github.com/molianovm/dsh-tinyasr-native.git"
   }
 }

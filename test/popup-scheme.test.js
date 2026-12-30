@@ -72,8 +72,8 @@ test('guard: client.js v2 не зависит от сервиса темы и р
   // синхронизация молча не срабатывала и белый popup оставался.
   assert.ok(!source.includes("ctx.get('theme')"),
     'client.js всё ещё зависит от сервиса темы (mode-of-failure v1)');
-  assert.ok(source.includes("id: 'dsh-tinyasr-voice'"),
-    'client.js регистрирует фабрику не под именем пакета dsh-tinyasr-voice');
+  assert.ok(source.includes("id: 'dsh-tinyasr-native'"),
+    'client.js регистрирует фабрику не под именем пакета dsh-tinyasr-native');
   assert.ok(source.includes('ctx.effect('),
     'client.js не регистрирует ресурс через ctx.effect');
   assert.ok(source.includes('MutationObserver('),
