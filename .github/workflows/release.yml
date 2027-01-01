@@ -110,6 +110,15 @@ jobs:
           name: release-dist
           path: dist
 
+      # Маппинг токена в .npmrc: npm читает аутентификацию ТОЛЬКО из .npmrc
+      # (//registry.npmjs.org/:_authToken=...); env NODE_AUTH_TOKEN без маппинга
+      # игнорируется → ENEEDAUTH (инцидент 2027-01-01, run 53169173896; токен
+      # при этом валиден — whoami 200). Guard: test/ci-workflow.test.js.
+      - name: npm auth (map NODE_AUTH_TOKEN into .npmrc)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm config set //registry.npmjs.org/:_authToken "$NODE_AUTH_TOKEN"
+
       - name: npm publish (tarball from package job)
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

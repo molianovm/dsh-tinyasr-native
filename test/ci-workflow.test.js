@@ -193,6 +193,16 @@ test('release: публикация npm использует секрет NPM_TO
     'release.yml содержит дубль env NPM_TOKEN — аутентификация npm publish идёт через NODE_AUTH_TOKEN');
 });
 
+test('release: npm-аутентификация прописана в .npmrc (NODE_AUTH_TOKEN без маппинга npm игнорирует → ENEEDAUTH)', () => {
+  // Инцидент 2027-01-01 (run 53169173896): env NODE_AUTH_TOKEN установлен, но
+  // npm читает токен только из .npmrc — publish падал с ENEEDAUTH при валидном
+  // токене (whoami 200 проверен локально). Маппинт обязателен в publish-job'е.
+  const wf = read(RELEASE_WORKFLOW_REL);
+  assert.ok(/npm config set \/\/registry\.npmjs\.org\/:_authToken/.test(wf) ||
+      /registry-url:/.test(wf),
+    'release.yml: нет маппинга NODE_AUTH_TOKEN в .npmrc (npm config set ... _authToken или setup-node registry-url) — publish упадёт с ENEEDAUTH');
+});
+
 test('release: npm publish с явным относительным путём ./dist/... (без префикса npm примет аргумент за git-спеку)', () => {
   const wf = read(RELEASE_WORKFLOW_REL);
   assert.ok(/run: npm publish "\.\/dist\//.test(wf),
