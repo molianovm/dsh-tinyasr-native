@@ -143,8 +143,9 @@ test('smoke-скрипт: ревизия и sha256 моделей совпада
 
 // ---------------------------------------------------------------------------
 // Релизный workflow (тикет #21, спека #13): один тег v* запускает сборку четырёх
-// бинарников (переиспользуемая матрица native-build.yml), упаковку .tgz +
-// SHA256SUMS.txt (--require-all), публикацию npm-пакета (секрет NPM_TOKEN) и
+// бинарников (переиспользуемая матрица native-build.yml), сверку тега с version
+// package.json (фикс ревью), упаковку .tgz + SHA256SUMS.txt (--require-all),
+// публикацию npm-пакета (секрет NPM_TOKEN через NODE_AUTH_TOKEN) и
 // GitHub Release с ассетами БЕЗ версии в имени (протокол latest/download).
 // Контракт проверяется как текст — без YAML-парсера в node-suite (конвенция
 // этого файла); имена ассетов выводятся из package.json (упаковщик называет
@@ -180,12 +181,36 @@ test('release: упаковка вызывает упаковщик с --require
     'release.yml не вызывает упаковщик с --require-all (scripts/pack-release.mjs, #17)');
 });
 
-test('release: публикация npm использует секрет NPM_TOKEN', () => {
+test('release: публикация npm использует секрет NPM_TOKEN (без дубля env)', () => {
   const wf = read(RELEASE_WORKFLOW_REL);
   assert.ok(wf.includes('secrets.NPM_TOKEN'),
     'release.yml не использует secrets.NPM_TOKEN (публикация под личным аккаунтом)');
   assert.ok(wf.includes('NODE_AUTH_TOKEN'),
     'release.yml не передаёт NODE_AUTH_TOKEN (аутентификация npm-реестра)');
+  // Фикс ревью: npm publish аутентифицируется по NODE_AUTH_TOKEN; отдельный
+  // env NPM_TOKEN — дубль, удалён (не возвращать).
+  assert.ok(!/^\s+NPM_TOKEN:/m.test(wf),
+    'release.yml содержит дубль env NPM_TOKEN — аутентификация npm publish идёт через NODE_AUTH_TOKEN');
+});
+
+test('release: тег сверяется с version package.json (защита от тихого publish чужой версии)', () => {
+  const wf = read(RELEASE_WORKFLOW_REL);
+  // Защита от тихого publish версии X под тегом vY (например v0.3.1 + version
+  // 0.3.0): шаг сверки обязан стоять в package-job'е (publish зависит от
+  // package) и ронять workflow при расхождении.
+  const stepIdx = wf.indexOf('- name: Verify tag == package.json version');
+  assert.ok(stepIdx >= 0,
+    'release.yml не содержит шаг «Verify tag == package.json version» (защита от тихого publish чужой версии под тегом)');
+  const nextStep = wf.indexOf('\n      - ', stepIdx + 1);
+  const body = wf.slice(stepIdx, nextStep === -1 ? wf.length : nextStep);
+  assert.ok(body.includes('github.ref_name'),
+    'сверка тега не использует github.ref_name (тег, запустивший workflow)');
+  assert.ok(body.includes('package.json'),
+    'сверка тега не сравнивает тег с version из package.json');
+  assert.ok(body.includes('exit 1'),
+    'сверка тега не прерывает workflow при расхождении (exit 1)');
+  assert.ok(stepIdx < wf.indexOf('\n  publish:'),
+    'сверка тега стоит после publish-job — npm publish не прикрыт сверкой');
 });
 
 test('release: GitHub Release с ассетами без версии в имени (протокол спеки #13)', () => {

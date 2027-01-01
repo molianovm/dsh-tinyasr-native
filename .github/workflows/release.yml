@@ -2,8 +2,9 @@ name: release
 
 # Релиз по тегу v* (тикет #21, спека #13): один тег запускает цепочку
 #   сборка четырёх бинарников (переиспользуемая матрица native-build.yml, #16)
-#   → скачивание CI-артефактов в packaged-layout → упаковка .tgz + SHA256SUMS.txt
-#     (scripts/pack-release.mjs --require-all, #17)
+#   → скачивание CI-артефактов в packaged-layout → сверка тега с version
+#     package.json (защита от тихого publish чужой версии под тегом)
+#   → упаковка .tgz + SHA256SUMS.txt (scripts/pack-release.mjs --require-all, #17)
 #   → публикация npm-пакета dsh-tinyasr-native (секрет NPM_TOKEN, личный аккаунт)
 #   → GitHub Release с ассетами БЕЗ версии в имени (dsh-tinyasr-native.tgz +
 #     SHA256SUMS.txt) — протокол «без версии» спеки #13: URL
@@ -38,6 +39,19 @@ jobs:
         with:
           node-version: 22
 
+      # Защита от тихого publish чужой версии (фикс ревью): тег обязан равняться
+      # 'v' + package.json.version — иначе workflow падает ДО npm publish
+      # (например тег v0.3.1 + version 0.3.0 в манифесте).
+      - name: Verify tag == package.json version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          expected="v$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "$expected" ]; then
+            echo "::error::Тег $TAG не совпадает с version package.json (ожидался $expected) — релиз прерван"
+            exit 1
+          fi
+
       # download-artifact@v4 с pattern кладёт каждый артефакт в подкаталог со
       # своим именем — скачиваем каждый в каталог своего таргета packaged-layout.
       - uses: actions/download-artifact@v4
@@ -71,8 +85,10 @@ jobs:
           if-no-files-found: error
 
   # Публикация npm-пакета под личным аккаунтом автора: секрет NPM_TOKEN
-  # (создаётся пользователем: gh secret set NPM_TOKEN). Печатается тот же
-  # .tgz, что и в GitHub Release — опубликованное совпадает с артефактом.
+  # (создаётся пользователем: gh secret set NPM_TOKEN), передаётся npm через
+  # NODE_AUTH_TOKEN — отдельный env NPM_TOKEN не нужен (фикс ревью: дубль
+  # удалён). Печатается тот же .tgz, что и в GitHub Release — опубликованное
+  # совпадает с артефактом.
   publish:
     name: npm publish
     needs: package
@@ -91,7 +107,6 @@ jobs:
       - name: npm publish (tarball from package job)
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish "dist/dsh-tinyasr-native.tgz"
 
   # GitHub Release по тегу: ассеты без версии в имени (протокол спеки #13 —
