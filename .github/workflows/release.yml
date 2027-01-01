@@ -107,7 +107,7 @@ jobs:
       - name: npm publish (tarball from package job)
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish "dist/dsh-tinyasr-native.tgz"
+        run: npm publish "./dist/dsh-tinyasr-native.tgz"
 
   # GitHub Release по тегу: ассеты без версии в имени (протокол спеки #13 —
   # URL releases/latest/download для записи Каталога).

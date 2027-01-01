@@ -193,6 +193,12 @@ test('release: публикация npm использует секрет NPM_TO
     'release.yml содержит дубль env NPM_TOKEN — аутентификация npm publish идёт через NODE_AUTH_TOKEN');
 });
 
+test('release: npm publish с явным относительным путём ./dist/... (без префикса npm примет аргумент за git-спеку)', () => {
+  const wf = read(RELEASE_WORKFLOW_REL);
+  assert.ok(/run: npm publish "\.\/dist\//.test(wf),
+    'release.yml: npm publish должен получить путь "./dist/<tgz>" — аргумент без ./ npm интерпретирует как git/registry-спеку (ls-remote ssh://git@github.com/... и publickey-отказ)');
+});
+
 test('release: тег сверяется с version package.json (защита от тихого publish чужой версии)', () => {
   const wf = read(RELEASE_WORKFLOW_REL);
   // Защита от тихого publish версии X под тегом vY (например v0.3.1 + version
