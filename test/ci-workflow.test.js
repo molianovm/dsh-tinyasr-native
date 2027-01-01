@@ -241,4 +241,9 @@ test('ci: push-триггер отфильтрован по веткам — т�
   const head = ciWorkflow.slice(0, ciWorkflow.indexOf('\njobs:'));
   assert.ok(/push:\s*\n\s+branches:/.test(head),
     'ci.yml: on.push не отфильтрован по branches — тег v* запустит ci поверх release');
+  // И вторая половина инцидента: матрица не должна стартовать на пушах в ветки
+  // (конфликт за macOS-раннеры с релизным прогоном).
+  const nativeJob = ciWorkflow.slice(ciWorkflow.indexOf('\n  native:'));
+  assert.ok(/if:\s*github\.event_name != 'push'/.test(nativeJob),
+    'ci.yml: job native запускается и на push — конфликт за macOS-раннеры с release');
 });

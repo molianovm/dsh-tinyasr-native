@@ -27,4 +27,9 @@ jobs:
   # tinyasr-adapter-<target-dir> — в native-build.yml.
   native:
     name: native (build matrix)
+    # Матрица — только PR / ручной запуск: на пушах в ветки она конфликтует за
+    # macOS-раннеры с релизным прогоном (инцидент 2027-01-01: пул выдал один
+    # macOS-раннер на два прогона, зависшие джобы отменены через 15 минут).
+    # Покрытие пуша в ветку — JS-джоб test; полная матрица — PR, dispatch, тег.
+    if: github.event_name != 'push'
     uses: ./.github/workflows/native-build.yml
