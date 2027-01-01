@@ -34,6 +34,11 @@ const readme = read('README.md');
 /** Старое имя пакета (переименование — тикет #19); в манифесте/README не встречается. */
 const OLD_PACKAGE_NAME = 'dsh-tinyasr-voice';
 
+/** Старые diag-идентификаторы клиентской половины (хвост переименования #19; фикс ревью):
+ *  в клиентском коде/README не встречаются. Идентификатор провайдера tinyasr-voice
+ *  (PROVIDER_ID/info.id) легитимен (GLOSSARY) и под проверку не попадает. */
+const OLD_CLIENT_DIAG_IDS = ['__DSH_TINYASR_VOICE_DIAG', 'tinyasrVoiceClient'];
+
 /** Таргеты packaged-layout «платформа-архитектура» (спека #13/#16); единый источник — RELEASE_TARGETS упаковщика; путь — из резолвера #14. */
 const PACKAGED_TARGETS = RELEASE_TARGETS.map(([platform, arch]) => `${platform}-${arch}`);
 
@@ -101,6 +106,23 @@ test('name: пакет dsh-tinyasr-native; старое имя пакета от
     `README содержит старое имя пакета ${OLD_PACKAGE_NAME}`);
   assert.ok(pkg.repository?.url?.includes('dsh-tinyasr-native'),
     `repository.url не указывает на переименованный репозиторий: ${pkg.repository?.url}`);
+});
+
+test('rename: старые diag-идентификаторы клиента отсутствуют в клиентском коде и README (хвост #19)', () => {
+  // Хвост переименования тикета #19: клиентская диагностика носит имя пакета
+  // dsh-tinyasr-native (__DSH_TINYASR_NATIVE_DIAG / dataset.tinyasrNativeClient),
+  // а не старого имени. Новое имя на месте — диагностика молча не удалена.
+  const client = read('client.js');
+  for (const oldId of OLD_CLIENT_DIAG_IDS) {
+    assert.ok(!client.includes(oldId), `client.js всё ещё содержит старый diag-идентификатор ${oldId}`);
+    assert.ok(!readme.includes(oldId), `README всё ещё содержит старый diag-идентификатор ${oldId}`);
+  }
+  assert.ok(client.includes('__DSH_TINYASR_NATIVE_DIAG'),
+    'client.js не содержит __DSH_TINYASR_NATIVE_DIAG — клиентская диагностика потеряна');
+  assert.ok(client.includes('tinyasrNativeClient'),
+    'client.js не содержит dataset.tinyasrNativeClient — клиентская диагностика потеряна');
+  assert.ok(readme.includes('__DSH_TINYASR_NATIVE_DIAG'), 'README не описывает __DSH_TINYASR_NATIVE_DIAG');
+  assert.ok(readme.includes('tinyasrNativeClient'), 'README не описывает dataset.tinyasrNativeClient');
 });
 
 test('files: рантайм-замыкание импортов покрыто package.json files', () => {

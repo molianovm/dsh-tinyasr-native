@@ -187,11 +187,11 @@ window.__ModuleLoader__.load({
         // доступа к DOM браузера, поэтому состояние отдаётся наружу через
         // window-объект и dataset <html>; host-канал для сторонних клиентских
         // плагинов без typert remote spec апстрима не открыт.
-        const diag = (globalThis.__DSH_TINYASR_VOICE_DIAG ??= {
+        const diag = (globalThis.__DSH_TINYASR_NATIVE_DIAG ??= {
           client: 'boot', style: false, rewrites: 0, locale: null, error: null,
         });
         const publish = () => {
-          document.documentElement.dataset.tinyasrVoiceClient =
+          document.documentElement.dataset.tinyasrNativeClient =
             diag.error === null ? diag.client : `error:${diag.error}`;
         };
         try {
