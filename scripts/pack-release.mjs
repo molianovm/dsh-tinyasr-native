@@ -4,7 +4,9 @@
  *    бинарники packaged-layout native/bin/<platform>-<arch>/tinyasr-adapter[.exe]
  *    (контракт пути — packagedAdapterRelPath из lib/tinyasr-provider.js, #14);
  *  - SHA256SUMS.txt рядом с архивом: суммы всех файлов архива в shasum-формате
- *    («<sha256-hex>  <путь>», пути без префикса package/);
+ *    («<sha256-hex>  <путь>», пути — пути внутри архива: префикс package/,
+ *    стандартная практика GitHub-release — `shasum -c SHA256SUMS.txt` работает
+ *    из корня распаковки);
  *  - имя ассета БЕЗ версии (dsh-tinyasr-native.tgz) — протокол «без версии»
  *    спеки #13: URL releases/latest/download не протухает на каждый релиз.
  *
@@ -216,7 +218,9 @@ export async function packRelease(options = {}) {
     blocks.push(data);
     const padding = (512 - (data.length % 512)) % 512;
     if (padding > 0) blocks.push(Buffer.alloc(padding));
-    sums.push(`${sha256Hex(data)}  ${rel}`);
+    // Пути сумм — пути внутри архива (префикс package/, как у tar-записей выше):
+    // `shasum -c SHA256SUMS.txt` работает из корня распаковки (фикс ревью).
+    sums.push(`${sha256Hex(data)}  package/${rel}`);
   }
   blocks.push(Buffer.alloc(1024)); // конец архива: два нулевых блока
   const tgz = gzipSync(Buffer.concat(blocks), { level: 9 });

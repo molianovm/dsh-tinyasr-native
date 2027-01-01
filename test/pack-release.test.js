@@ -10,8 +10,10 @@
  *  2. состав .tgz: файлы пакета по package.json.files + все четыре бинарника
  *     native/bin/<platform>-<arch>/tinyasr-adapter[.exe] (контракт пути —
  *     packagedAdapterRelPath из lib/tinyasr-provider.js, тикет #14);
- *  3. SHA256SUMS.txt: суммы всех файлов архива в согласованном формате
- *     (shasum: «<sha256-hex>  <путь>»), набор путей согласован с составом;
+ *  3. SHA256SUMS.txt: суммы всех файлов архива в shasum-формате
+ *     («<sha256-hex>  <путь>»); пути — пути внутри архива (префикс package/:
+ *     `shasum -c SHA256SUMS.txt` работает из корня распаковки — фикс ревью),
+ *     набор путей согласован с составом;
  *  4. детерминированность: повторная упаковка того же корня даёт тот же .tgz;
  *  5. честный отчёт об отсутствующих таргетах: missingTargets/foundTargets и
  *     отказ при requireAllTargets (релизный прогон требует все 4 — зона #21).
@@ -176,16 +178,19 @@ test('упаковка во временный каталог с четырьм�
       assert.ok(tar.has(rel), `в архиве нет ${rel}`);
     }
 
-    // 3. SHA256SUMS.txt: суммы всех файлов архива, пути согласованы, hex сверяется.
+    // 3. SHA256SUMS.txt: суммы всех файлов архива; пути — пути ВНУТРИ архива
+    //    (префикс package/: `shasum -c SHA256SUMS.txt` работает из корня
+    //    распаковки — фикс ревью). Независимость сохранена: хеши пересчитаны
+    //    из фактического содержимого архива, пути сверены с составом .tgz.
     const sums = parseSums(readFileSync(result.sumsPath, 'utf8'));
-    const tarRels = [...tar.keys()].map((n) => n.replace(/^package\//, '')).sort();
-    assert.deepEqual(sums.map((s) => s.path).sort(), tarRels,
-      'набор путей в SHA256SUMS.txt не совпал с составом архива');
-    for (const { sha256, path: rel } of sums) {
-      assert.equal(sha256, sha256Hex(tar.get(`package/${rel}`)),
-        `sha256 файла ${rel} в SHA256SUMS.txt не совпал с содержимым архива`);
+    const tarPaths = [...tar.keys()].sort();
+    assert.deepEqual(sums.map((s) => s.path).sort(), tarPaths,
+      'набор путей в SHA256SUMS.txt не совпал с составом архива (пути — пути архива: префикс package/)');
+    for (const { sha256, path } of sums) {
+      assert.equal(sha256, sha256Hex(tar.get(path)),
+        `sha256 файла ${path} в SHA256SUMS.txt не совпал с содержимым архива`);
     }
-    assert.equal(result.files.length, tarRels.length, 'число файлов в результате != составу архива');
+    assert.equal(result.files.length, tarPaths.length, 'число файлов в результате != составу архива');
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
