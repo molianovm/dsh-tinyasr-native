@@ -20,6 +20,11 @@ import { join, dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { packagedAdapterRelPath } from '../lib/tinyasr-provider.js';
+// Единый источник списка таргетов packaged-layout — упаковщик (тикет #17):
+// тесты не дублируют literal-список (фикс ревью). Импорт из scripts/ —
+// устоявшаяся конвенция: pack-release.test.js импортирует packRelease
+// оттуда же; отдельный общий модуль не создаём — одна константа, одна индирекция лишняя.
+import { RELEASE_TARGETS, targetToPlatformArch } from '../scripts/pack-release.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -29,8 +34,8 @@ const readme = read('README.md');
 /** Старое имя пакета (переименование — тикет #19); в манифесте/README не встречается. */
 const OLD_PACKAGE_NAME = 'dsh-tinyasr-voice';
 
-/** Таргеты packaged-layout «платформа-архитектура» (спека #13/#16); путь — из резолвера #14. */
-const PACKAGED_TARGETS = ['win32-x64', 'darwin-arm64', 'darwin-x64', 'linux-x64'];
+/** Таргеты packaged-layout «платформа-архитектура» (спека #13/#16); единый источник — RELEASE_TARGETS упаковщика; путь — из резолвера #14. */
+const PACKAGED_TARGETS = RELEASE_TARGETS.map(([platform, arch]) => `${platform}-${arch}`);
 
 /** Покрытие пути записями package.json files (точное имя или каталог-префикс). */
 const covered = (rel) => (pkg.files ?? []).some((entry) =>
@@ -125,7 +130,7 @@ test('files: packaged-layout бинарников покрыт (native/bin, 4 т
   // Бинарники в git не лежат: пребилды 4 таргетов кладёт CI при упаковке (#17),
   // поэтому проверяется покрытие files, а не наличие каталогов на диске.
   for (const target of PACKAGED_TARGETS) {
-    const [platform, arch] = target.split('-');
+    const [platform, arch] = targetToPlatformArch(target);
     const rel = packagedAdapterRelPath(platform, arch);
     assert.ok(rel !== null, `резолвер не знает таргет ${target}`);
     assert.ok(covered(rel),

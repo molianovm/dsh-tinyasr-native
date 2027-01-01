@@ -24,6 +24,11 @@ import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { packagedAdapterRelPath } from '../lib/tinyasr-provider.js';
+// Единый источник списка таргетов packaged-layout — упаковщик (тикет #17):
+// тесты не дублируют literal-список (фикс ревью). Импорт из scripts/ —
+// устоявшаяся конвенция: pack-release.test.js импортирует packRelease
+// оттуда же; отдельный общий модуль не создаём — одна константа, одна индирекция лишняя.
+import { RELEASE_TARGETS, targetToPlatformArch } from '../scripts/pack-release.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -34,8 +39,8 @@ const nativeReadme = read('native/README.md');
 const setupModels = read('test/native/setup-models.ps1');
 const smokeScriptRel = 'test/native/ci-smoke.sh';
 
-/** Таргеты packaged-layout из спеки #13/#16: каталог «платформа-архитектура». */
-const TARGETS = ['win32-x64', 'darwin-arm64', 'darwin-x64', 'linux-x64'];
+/** Таргеты packaged-layout из спеки #13/#16: каталог «платформа-архитектура» (строковый вид RELEASE_TARGETS). */
+const TARGETS = RELEASE_TARGETS.map(([platform, arch]) => `${platform}-${arch}`);
 
 /** Коммит закреплённой ревизии tinyasr из native/README.md (единый источник). */
 function pinnedTinyasrRevision() {
@@ -67,7 +72,7 @@ test('workflow: ci.yml вызывает переиспользуемую мат�
 test('workflow: бинарник раскладывается в путь, который читает резолвер (#14)', () => {
   // Контракт пути берётся из реального packagedAdapterRelPath, а не из literal'а в тесте.
   for (const target of TARGETS) {
-    const [platform, arch] = target.split('-');
+    const [platform, arch] = targetToPlatformArch(target);
     const rel = packagedAdapterRelPath(platform, arch);
     assert.ok(rel !== null, `резолвер не знает таргет ${target}`);
     assert.equal(dirname(rel).replaceAll('\\', '/'), `native/bin/${target}`);

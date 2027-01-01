@@ -25,15 +25,19 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
-import { packRelease } from '../scripts/pack-release.mjs';
+// Единый источник списка таргетов packaged-layout — тот же упаковщик (тикет #17):
+// тесты не дублируют literal-список (фикс ревью). Независимость проверяемого
+// свойства сохранена: состав .tgz сверяется с фактическим архивом (parseTarGz +
+// expandFilesEntries из контракта package.json), а не с тем же списком упаковщика.
+import { packRelease, RELEASE_TARGETS, targetToPlatformArch } from '../scripts/pack-release.mjs';
 import { packagedAdapterRelPath } from '../lib/tinyasr-provider.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const readText = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 const pkg = JSON.parse(readText('package.json'));
 
-/** Таргеты packaged-layout «платформа-архитектура» (спека #13/#16). */
-const TARGETS = ['win32-x64', 'darwin-arm64', 'darwin-x64', 'linux-x64'];
+/** Таргеты packaged-layout «платформа-архитектура» (спека #13/#16; строковый вид RELEASE_TARGETS). */
+const TARGETS = RELEASE_TARGETS.map(([platform, arch]) => `${platform}-${arch}`);
 
 const sha256Hex = (buf) => createHash('sha256').update(buf).digest('hex');
 
@@ -92,7 +96,7 @@ function makeTempPackageRoot(targets) {
   copyInto(expandFilesEntries(), root); // package.json — часть пакета, копируется
   mkdirSync(join(root, 'native'), { recursive: true });
   for (const target of targets) {
-    const [platform, arch] = target.split('-');
+    const [platform, arch] = targetToPlatformArch(target);
     const rel = packagedAdapterRelPath(platform, arch);
     mkdirSync(join(root, dirname(rel)), { recursive: true });
     writeFileSync(join(root, rel), Buffer.from(`tinyasr-adapter-dummy ${target}\n`, 'utf8'));
@@ -149,7 +153,7 @@ test('упаковка во временный каталог с четырьм�
     const tar = parseTarGz(readFileSync(result.tgzPath));
     const expected = expandFilesEntries().map((rel) => `package/${rel}`);
     for (const target of TARGETS) {
-      const [platform, arch] = target.split('-');
+      const [platform, arch] = targetToPlatformArch(target);
       expected.push(`package/${packagedAdapterRelPath(platform, arch)}`);
     }
     expected.sort();
@@ -158,7 +162,7 @@ test('упаковка во временный каталог с четырьм�
 
     // Подставные бинарники попадают в архив байт в байт.
     for (const target of TARGETS) {
-      const [platform, arch] = target.split('-');
+      const [platform, arch] = targetToPlatformArch(target);
       const entry = tar.get(`package/${packagedAdapterRelPath(platform, arch)}`);
       assert.ok(entry, `в архиве нет бинарника ${target}`);
       assert.equal(entry.toString('utf8'), `tinyasr-adapter-dummy ${target}\n`);

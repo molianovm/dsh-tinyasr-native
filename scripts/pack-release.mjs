@@ -41,6 +41,22 @@ export const RELEASE_TARGETS = Object.freeze([
   ['linux', 'x64'],
 ]);
 
+/**
+ * Строковый таргет «платформа-архитектура» ('win32-x64') → кортеж
+ * [platform, arch]. Обратная операция к выводу из RELEASE_TARGETS: единый
+ * источник формата строки таргета — call sites не повторяют split('-')
+ * (фикс ревью: дублирование списка таргетов в тестах и хелпер).
+ * @param target - строка вида «платформа-архитектура».
+ * @returns [platform, arch].
+ */
+export function targetToPlatformArch(target) {
+  const index = target.indexOf('-');
+  if (index <= 0 || index === target.length - 1) {
+    throw new Error(`Таргет '${target}' не в формате «платформа-архитектура» (например win32-x64).`);
+  }
+  return [target.slice(0, index), target.slice(index + 1)];
+}
+
 /** Корень репозитория по расположению скрипта (scripts/..). */
 export function defaultRoot() {
   return resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -186,7 +202,7 @@ export async function packRelease(options = {}) {
   }
   entries.add('package.json'); // npm-конвенция: манифест всегда в архиве
   for (const target of found) {
-    const [platform, arch] = target.split('-');
+    const [platform, arch] = targetToPlatformArch(target);
     entries.add(packagedAdapterRelPath(platform, arch));
   }
   const files = [...entries].sort();
