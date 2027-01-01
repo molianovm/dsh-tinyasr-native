@@ -23,7 +23,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { apply, PROVIDER_ID, LANGUAGES } from '../index.js';
 import { wavDurationSeconds } from '../lib/wav.js';
-import { createTinyAsrProvider, TinyAsrProviderError, resolveAdapterBinary, binaryMissingMessage, BINARY_ENV_VAR } from '../lib/tinyasr-provider.js';
+import { createTinyAsrProvider, TinyAsrProviderError, resolveAdapterBinary, BINARY_ENV_VAR } from '../lib/tinyasr-provider.js';
 import { supportedLanguages } from '../models/catalog.js';
 import { ModelManagerError } from '../models/manager.js';
 // Общий harness контракт-тестов провайдера (finding S5 фикс-ревью):
@@ -408,7 +408,7 @@ test('отмена загрузки модели менеджером → код
   }
 });
 
-test('отсутствие бинарника → русская ошибка с инструкцией сборки, код binary-missing', async () => {
+test('отсутствие бинарника → код binary-missing; сообщение — binaryMissingMessage (smoke-якорь)', async () => {
   const tempDir = await mkdtemp(join(tmpdir(), 'tinyasr-tmp-'));
   const { provider } = await makeProvider({ binaryPath: join(tempDir, 'нет-такого-адаптера.exe'), tempDir });
   try {
@@ -417,10 +417,10 @@ test('отсутствие бинарника → русская ошибка с
       (error) => {
         assert.ok(error instanceof TinyAsrProviderError);
         assert.equal(error.code, 'binary-missing');
+        // Здесь только smoke-якорь контракта (сообщение — из binaryMissingMessage):
+        // полный набор regex-якорей содержания сообщения живёт в
+        // test/binary-resolver.test.js (фикс ревью: дедуп ассертов).
         assert.match(error.message, /не найден/);
-        assert.match(error.message, /native\\README\.md/);
-        assert.match(error.message, /cargo build --release/);
-        assert.match(error.message, new RegExp(BINARY_ENV_VAR));
         return true;
       });
   } finally {
@@ -487,15 +487,18 @@ test('preparation: prepare → ready; подписчик уведомляетс�
   }
 });
 
-test('preparation: отсутствие бинарника → failed с инструкцией сборки', async () => {
+test('preparation: отсутствие бинарника → failed с непустым сообщением', async () => {
   const tempDir = await mkdtemp(join(tmpdir(), 'tinyasr-tmp-'));
   const { provider } = await makeProvider({ binaryPath: join(tempDir, 'нет-такого-адаптера.exe'), tempDir });
   try {
     const prep = provider.preparation;
     prep.prepare();
     await waitFor(() => prep.snapshot().phase === 'failed');
-    assert.match(prep.snapshot().message, /не найден/);
-    assert.match(prep.snapshot().message, /native\\README\.md/);
+    // Контракт этого шва — переход в failed с сообщением; содержание сообщения
+    // (regex-якоря binaryMissingMessage) проверяет test/binary-resolver.test.js
+    // (фикс ревью: дедуп ассертов).
+    assert.ok(typeof prep.snapshot().message === 'string' && prep.snapshot().message.length > 0,
+      'preparation упал в failed без сообщения');
   } finally {
     provider.dispose?.();
     await rm(tempDir, { recursive: true, force: true });
@@ -582,15 +585,8 @@ test('resolveAdapterBinary: TINYASR_ADAPTER_BIN переопределяет pac
     join('C:\\root', 'native', 'target', 'release', 'tinyasr-adapter.exe'));
 });
 
-test('binaryMissingMessage: описывает packaged-layout и dev-путь', () => {
-  const message = binaryMissingMessage('X:\\a.exe');
-  assert.match(message, /не найден/);
-  assert.match(message, /native[\\/]bin[\\/]<platform>-<arch>/);
-  assert.match(message, /native[\\/]README\.md/);
-  assert.match(message, /cargo build --release/);
-  assert.match(message, /native[\\/]target[\\/]release/);
-  assert.match(message, new RegExp(BINARY_ENV_VAR));
-});
+// Юнит-тесты binaryMissingMessage (полный набор regex-якорей) живут в
+// test/binary-resolver.test.js — здесь дубль исключён (фикс ревью).
 
 // ---------------------------------------------------------------------------
 // Опциональный e2e с реальным бинарником и русской фикстурой: TINYASR_E2E=1.
