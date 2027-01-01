@@ -37,7 +37,7 @@
 
 1. Переменная окружения **`TINYASR_ADAPTER_BIN`** — явный путь к уже собранному `tinyasr-adapter` (нестандартные сборки, разработка, CI).
 2. Packaged-бинарник текущей платформы — **`native\bin\<platform>-<arch>\tinyasr-adapter[.exe]`** относительно корня плагина (пребилды win32-x64 / darwin-arm64 / darwin-x64 / linux-x64 кладёт CI при упаковке пакета; выбирается, если файл существует).
-3. Dev-путь — **`native\target\release\tinyasr-adapter.exe`**: локальная сборка по инструкции `native\README.md` (на машине разработки packaged-каталога нет, поэтому прежнее поведение Windows сохранено).
+3. Dev-путь — **`native\target\release\tinyasr-adapter[.exe]`** (на Windows — `.exe`; на macOS/Linux — без расширения, `cargo build` кладёт `tinyasr-adapter`): локальная сборка по инструкции `native\README.md` (на машине разработки packaged-каталога нет).
 
 Если бинарник не найден, диктовка и «Скачать и подготовить» дают понятную русскую ошибку с описанием packaged-layout и dev-пути (код `binary-missing`).
 

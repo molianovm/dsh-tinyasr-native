@@ -578,10 +578,12 @@ test('dispose останавливает резидентный адаптер',
 test('resolveAdapterBinary: TINYASR_ADAPTER_BIN переопределяет packaged-путь и dev-путь', () => {
   const custom = 'D:\\tools\\tinyasr-adapter.exe';
   assert.equal(resolveAdapterBinary({ env: { [BINARY_ENV_VAR]: custom } }), custom);
-  assert.equal(resolveAdapterBinary({ env: { [BINARY_ENV_VAR]: '   ' }, pluginRoot: 'C:\\root' }),
+  // Dev-фолбэк — с явной платформой (фикс ревью C1: dev-путь стал
+  // платформенно-осмысленным; без инъекции тест зависел бы от ОС раннера).
+  assert.equal(resolveAdapterBinary({ env: { [BINARY_ENV_VAR]: '   ' }, pluginRoot: 'C:\\root', platform: 'win32', arch: 'x64' }),
     join('C:\\root', 'native', 'target', 'release', 'tinyasr-adapter.exe'));
   // Без packaged-бинарника в C:\root — dev-путь (прежнее поведение Windows).
-  assert.equal(resolveAdapterBinary({ env: {}, pluginRoot: 'C:\\root' }),
+  assert.equal(resolveAdapterBinary({ env: {}, pluginRoot: 'C:\\root', platform: 'win32', arch: 'x64' }),
     join('C:\\root', 'native', 'target', 'release', 'tinyasr-adapter.exe'));
 });
 
