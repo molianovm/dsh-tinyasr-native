@@ -233,3 +233,12 @@ test('release: GitHub Release с ассетами без версии в име�
   assert.ok(!/ref_name[^\n]*\.tgz/.test(wf),
     'в имени ассета замечена интерполяция тега/версии — протокол «без версии» нарушен');
 });
+
+test('ci: push-триггер отфильтрован по веткам — тег v* не запускает ci вместе с release', () => {
+  // Инцидент 2027-01-01: пуш тега триггернул ci и release одновременно, две
+  // матрицы за раз переполнили пул macOS-раннеров (два джоба зависли в queued
+  // и были отменены). Тег должен вести ТОЛЬКО release.yml.
+  const head = ciWorkflow.slice(0, ciWorkflow.indexOf('\njobs:'));
+  assert.ok(/push:\s*\n\s+branches:/.test(head),
+    'ci.yml: on.push не отфильтрован по branches — тег v* запустит ci поверх release');
+});
