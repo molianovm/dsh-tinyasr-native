@@ -1,6 +1,7 @@
 node_modules/
 engine/
 native/target/
+native/bin/
 dist/
 *.tgz
 *.log
