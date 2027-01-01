@@ -2,14 +2,19 @@
  * Детерминированные guard'ы CI-матрицы сборки Нативного адаптера (тикет #16).
  * Контракт workflow проверяется как текст (без YAML-парсера в node-suite):
  *  1. матрица `native` покрывает все четыре таргета packaged-layout
- *     «платформа-архитектура» (win32-x64, darwin-arm64, darwin-x64, linux-x64)
- *     и раскладывает бинарник ровно там, где его ищет резолвер из #14
- *     (`packagedAdapterRelPath` — единственный источник контракта пути);
+ *     «платформа-архитектура» (win32-x64, darwin-arm64, darwin-x64, linux-x64):
+ *     win32-x64 и linux-x64 — матрица, darwin-arm64 и darwin-x64 — один джоб
+ *     `native-darwin` на ОДНОМ macOS-раннере; бинарник раскладывается ровно там,
+ *     где его ищет резолвер из #14 (`packagedAdapterRelPath` — единственный
+ *     источник контракта пути);
  *  2. CI клонирует закреплённую ревизию tinyasr, совпадающую с native/README.md;
  *  3. smoke-прогон собранного бинарника (модели + золотая фикстура) задан для
- *     артефактов darwin-arm64 и linux-x64;
- *  4. darwin-x64 собирается кросс-компиляцией с таргета x86_64-apple-darwin
- *     и верификацией архитектуры бинарника (Intel-раннеров у GitHub нет);
+ *     артефактов darwin-arm64 (прямым шагом native-darwin) и linux-x64 (матрица);
+ *  4. darwin-x64 собирается кросс-компиляцией с таргета x86_64-apple-darwin на
+ *     том же arm64-раннере и верифицируется по архитектуре Mach-O (Intel-
+ *     раннеров у GitHub нет); macOS-джобов РОВНО ОДИН (инцидент 2027-01-01:
+ *     два конкурентных macOS-джоба голодали по 15 минут и отменялись — пул
+ *     выдавал прогону только один macOS-раннер);
  *  5. smoke-скрипт использует ту же ревизию моделей и те же sha256, что
  *     test/native/setup-models.ps1 (единый источник фактов о моделях).
  * Прогон самой матрицы — на GitHub Actions (см. .github/workflows/native-build.yml).
@@ -49,14 +54,42 @@ function pinnedTinyasrRevision() {
   return match[1];
 }
 
-test('workflow: матрица native покрывает все четыре таргета packaged-layout', () => {
+test('workflow: native-build.yml покрывает все четыре таргета packaged-layout', () => {
   assert.match(workflow, /^ {2}native:/m, 'в native-build.yml нет job `native`');
-  for (const target of TARGETS) {
+  // win32-x64 и linux-x64 — матрица; darwin-arm64 и darwin-x64 — один джоб
+  // native-darwin на одном macOS-раннере (инцидент 2027-01-01: два
+  // конкурентных macOS-джоба матрицы голодали по 15 минут и отменялись).
+  for (const target of ['win32-x64', 'linux-x64']) {
     assert.ok(
       workflow.includes(`target-dir: ${target}`),
       `матрица native-build.yml не содержит таргет ${target}`,
     );
   }
+  assert.match(workflow, /^ {2}native-darwin:/m, 'в native-build.yml нет job `native-darwin`');
+  const darwinJob = workflow.slice(workflow.indexOf('\n  native-darwin:'));
+  for (const target of ['darwin-arm64', 'darwin-x64']) {
+    assert.ok(
+      darwinJob.includes(`native/bin/${target}`),
+      `native-darwin не раскладывает бинарник в native/bin/${target}`,
+    );
+    assert.ok(
+      darwinJob.includes(`name: tinyasr-adapter-${target}`),
+      `native-darwin не публикует артефакт tinyasr-adapter-${target}`,
+    );
+  }
+});
+
+test('workflow: macOS-джобов РОВНО ОДИН (пул выдавал прогону один macOS-раннер — инцидент 2027-01-01)', () => {
+  // Четыре прогона подряд (runs 53162393433, 53165156214, 53170427552 и др.):
+  // из двух конкурентных macOS-джобов один получал раннер, второй висел в
+  // queued ровно 15 минут и отменялся (runner=-, 0 выполненных шагов).
+  // Darwin-сборки объединены в один джоб — НЕ возвращать второй macOS-джоб
+  // (ни разнесением по таргетам, ни распараллеливанием): guard краснеет.
+  const macosJobCount =
+    (workflow.match(/runs-on:\s*macos-latest/g) ?? []).length +
+    (workflow.match(/os:\s*macos-latest/g) ?? []).length;
+  assert.equal(macosJobCount, 1,
+    `в native-build.yml ожидался ровно один macOS-джоб, найдено ${macosJobCount} — риск голодания 15 минут (инцидент 2027-01-01)`);
 });
 
 test('workflow: ci.yml вызывает переиспользуемую матрицу native-build.yml', () => {
@@ -104,22 +137,31 @@ test('workflow: smoke-прогон задан для артефактов darwin
     workflow.includes(smokeScriptRel),
     'native-build.yml не запускает smoke-скрипт на CI-артефактах',
   );
-  // Smoke (модели + фикстура) — для нативных macos-arm64/linux-x64 сборок.
-  assert.match(workflow, /smoke:\s*full/, 'в матрице нет таргета со smoke: full');
+  // linux-x64 — через матрицу (smoke: full); darwin-arm64 — прямым шагом
+  // native-darwin (нативная arm64-сборка на macOS-раннере).
   assert.equal(
-    (workflow.match(/smoke:\s*full/g) ?? []).length, 2,
-    'smoke: full ожидался ровно у двух таргетов (darwin-arm64, linux-x64)',
+    (workflow.match(/smoke:\s*full/g) ?? []).length, 1,
+    'smoke: full в матрице ожидался ровно у linux-x64 (darwin-arm64 smoke-ит прямым шагом native-darwin)',
   );
+  const darwinJob = workflow.slice(workflow.indexOf('\n  native-darwin:'));
+  assert.ok(darwinJob.includes(smokeScriptRel),
+    'native-darwin не запускает smoke-скрипт для arm64-сборки');
+  assert.ok(darwinJob.includes('aarch64-apple-darwin'),
+    'native-darwin не собирает и не smoke-ит aarch64-apple-darwin');
 });
 
 test('workflow: darwin-x64 cross-собирается и архитектура бинарника верифицируется', () => {
+  const darwinJob = workflow.slice(workflow.indexOf('\n  native-darwin:'));
   assert.ok(
-    workflow.includes('x86_64-apple-darwin'),
-    'native-build.yml не собирает таргет x86_64-apple-darwin (Intel-раннеров у GitHub нет)',
+    darwinJob.includes('x86_64-apple-darwin'),
+    'native-darwin не собирает таргет x86_64-apple-darwin (Intel-раннеров у GitHub нет)',
   );
   // Cross-бинарник проверяется как настоящий x86_64 Mach-O (`file` + grep), а не имитируется.
-  const x64Job = workflow.slice(workflow.indexOf('Verify'));
-  assert.match(x64Job, /x86_64/, 'native-build.yml не верифицирует архитектуру cross-собранного бинарника');
+  const verifyIdx = darwinJob.indexOf('Verify cross-build architecture');
+  assert.ok(verifyIdx >= 0,
+    'native-darwin не содержит шаг Verify cross-build architecture');
+  assert.match(darwinJob.slice(verifyIdx), /x86_64/,
+    'native-darwin не верифицирует архитектуру cross-собранного бинарника');
 });
 
 test('smoke-скрипт: ревизия и sha256 моделей совпадают с test/native/setup-models.ps1', () => {

@@ -1,20 +1,29 @@
 name: native-build
 
-# Переиспользуемый workflow сборки матрицы Нативного адаптера (тикет #16,
-# спека #13): четыре таргета packaged-layout «платформа-архитектура» из
-# закреплённой ревизии tinyasr (каталог engine/ не коммитится — ревизия
-# скачивается codeload-тарболом, порядок сборки — native/README.md).
-# Вызывается из ci.yml (проверка на push/PR) и из release.yml (релиз по
-# тегу v*, тикет #21) — матрица и артефакты tinyasr-adapter-<target-dir>
-# имеют единственный источник.
+# Переиспользуемый workflow сборки Нативного адаптера (тикет #16, спека #13):
+# четыре таргета packaged-layout «платформа-архитектура» из закреплённой
+# ревизии tinyasr (каталог engine/ не коммитится — ревизия скачивается
+# codeload-тарболом, порядок сборки — native/README.md).
+# Вызывается из ci.yml (проверка на PR/dispatch) и из release.yml (релиз по
+# тегу v*, тикет #21) — артефакты tinyasr-adapter-<target-dir> имеют
+# единственный источник.
+#
+# СТРУКТУРА (инцидент 2027-01-01): darwin-сборки ОБЪЕДИНЕНЫ в один джоб
+# native-darwin на ОДНОМ macos-latest раннере. Пул hosted macOS-раннеров
+# выдавал прогону только один раннер: два конкурентных macOS-джоба матрицы
+# (darwin-arm64 + darwin-x64) голодали по 15 минут и отменялись — четыре
+# прогона подряд (runs 53162393433, 53165156214, 53170427552 и др.).
+# Один джоб = один раннер = нет конкуренции за дефицитный пул.
+# Guard: test/ci-workflow.test.js («macOS-джобов РОВНО ОДИН»).
 #
 # Бинарники раскладываются в native/bin/<platform>-<arch>/tinyasr-adapter[.exe] —
 # путь, который читает резолвер плагина (lib/tinyasr-provider.js, тикет #14).
 # Smoke-прогон собранного бинарника (модели + золотая фикстура) — для нативных
 # сборок darwin-arm64 и linux-x64 (test/native/ci-smoke.sh); darwin-x64 cross-
-# собирается на arm64-раннере (Intel-раннеров у GitHub нет) и верифицируется по
-# архитектуре Mach-O, без прогона; win32-x64 проверяется запуском бинарника
-# (контракт ошибки), золотые тесты Windows — локально (test/native/run-all.ps1).
+# собирается на том же arm64-раннере (Intel-раннеров у GitHub нет) и
+# верифицируется по архитектуре Mach-O, без прогона; win32-x64 проверяется
+# запуском бинарника (контракт ошибки), золотые тесты Windows — локально
+# (test/native/run-all.ps1).
 
 on:
   workflow_call:
@@ -31,17 +40,6 @@ jobs:
             rust-target: x86_64-pc-windows-msvc
             exe: .exe
             smoke: none
-          - target-dir: darwin-arm64
-            os: macos-latest
-            rust-target: aarch64-apple-darwin
-            exe: ''
-            smoke: full
-          - target-dir: darwin-x64
-            os: macos-latest
-            rust-target: x86_64-apple-darwin
-            exe: ''
-            smoke: none
-            cross: true
           - target-dir: linux-x64
             os: ubuntu-latest
             rust-target: x86_64-unknown-linux-gnu
@@ -78,17 +76,6 @@ jobs:
           cp "native/target/${{ matrix.rust-target }}/release/tinyasr-adapter${{ matrix.exe }}" \
              "native/bin/${{ matrix.target-dir }}/tinyasr-adapter${{ matrix.exe }}"
 
-      # Verify: darwin-x64 cross-компилируется на arm64-раннере — бинарник обязан
-      # быть настоящим Mach-O x86_64 (имитация/native-запрет, тикет #16).
-      - name: Verify cross-build architecture (darwin-x64)
-        if: matrix.cross == true
-        shell: bash
-        run: |
-          set -euo pipefail
-          info="$(file "native/bin/${{ matrix.target-dir }}/tinyasr-adapter")"
-          echo "$info"
-          echo "$info" | grep -q 'x86_64'
-
       # Windows: дёшево и детерминированно — бинарник запускается и соблюдает
       # контракт ошибки (код 1, JSON {"error": ...} в stdout), без моделей.
       - name: Sanity check binary (win32-x64)
@@ -119,4 +106,88 @@ jobs:
         with:
           name: tinyasr-adapter-${{ matrix.target-dir }}
           path: native/bin/${{ matrix.target-dir }}/
+          if-no-files-found: error
+
+  # Darwin ОБЕ архитектуры на ОДНОМ раннере (см. шапку файла): arm64 — нативно
+  # + smoke; x64 — кросс-компиляция + верификация Mach-O. Один джоб = один
+  # macOS-раннер = нет конкуренции за дефицитный пул (инцидент 2027-01-01).
+  # Имена артефактов и packaged-layout не изменились — потребители (release.yml
+  # package-job) не затронуты.
+  native-darwin:
+    name: native (darwin)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable + оба darwin-таргета)
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Fetch pinned tinyasr revision (codeload-тарбол, native/README.md)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p engine/tinyasr
+          curl -sSL --retry 3 \
+            "https://codeload.github.com/dkaraush/tinyasr/tar.gz/c2e03f26442ab2e4b9e14c3919a85eede2f86d84" \
+            | tar -xz --strip-components=1 -C engine/tinyasr
+          test -f engine/tinyasr/Cargo.toml
+
+      - name: Build adapter arm64 (native)
+        shell: bash
+        working-directory: native
+        run: cargo build --release --target aarch64-apple-darwin
+
+      - name: Place arm64 binary in packaged-layout (native/bin/darwin-arm64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p native/bin/darwin-arm64
+          cp native/target/aarch64-apple-darwin/release/tinyasr-adapter \
+             native/bin/darwin-arm64/tinyasr-adapter
+
+      - name: Build adapter x64 (cross-компиляция на arm64-раннере)
+        shell: bash
+        working-directory: native
+        run: cargo build --release --target x86_64-apple-darwin
+
+      - name: Place x64 binary in packaged-layout (native/bin/darwin-x64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p native/bin/darwin-x64
+          cp native/target/x86_64-apple-darwin/release/tinyasr-adapter \
+             native/bin/darwin-x64/tinyasr-adapter
+
+      # Cross-бинарник обязан быть настоящим Mach-O x86_64 (имитация/native-
+      # запрет, тикет #16).
+      - name: Verify cross-build architecture (darwin-x64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          info="$(file native/bin/darwin-x64/tinyasr-adapter)"
+          echo "$info"
+          echo "$info" | grep -q 'x86_64'
+
+      # Smoke-прогон нативной arm64-сборки: загрузка моделей (закреплённая
+      # ревизия, sha256) + распознавание золотой фикстуры — test/native/ci-smoke.sh.
+      - name: Smoke test arm64 (модели + золотая фикстура)
+        shell: bash
+        run: |
+          bash test/native/ci-smoke.sh \
+            --adapter "native/target/aarch64-apple-darwin/release/tinyasr-adapter" \
+            --convert "native/target/aarch64-apple-darwin/release/wav-convert"
+
+      - name: Upload artifact darwin-arm64 (packaged-layout)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinyasr-adapter-darwin-arm64
+          path: native/bin/darwin-arm64/
+          if-no-files-found: error
+
+      - name: Upload artifact darwin-x64 (packaged-layout)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinyasr-adapter-darwin-x64
+          path: native/bin/darwin-x64/
           if-no-files-found: error
