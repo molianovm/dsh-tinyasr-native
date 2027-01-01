@@ -94,7 +94,7 @@ function copyInto(src, dest) {
 
 /** Временный корень-копия пакета с подставными бинарниками указанных таргетов. */
 function makeTempPackageRoot(targets) {
-  const root = resolve(mkdtempSafe(), 'package');
+  const root = resolve(makeTempDir(), 'package');
   copyInto(expandFilesEntries(), root); // package.json — часть пакета, копируется
   mkdirSync(join(root, 'native'), { recursive: true });
   for (const target of targets) {
@@ -106,7 +106,7 @@ function makeTempPackageRoot(targets) {
   return root;
 }
 
-function mkdtempSafe() {
+function makeTempDir() {
   const dir = join(tmpdir(), `pack-release-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   mkdirSync(dir, { recursive: true });
   return dir;
@@ -138,7 +138,7 @@ function parseSums(text) {
 }
 
 test('упаковка во временный каталог с четырьмя бинарниками: состав .tgz и SHA256SUMS.txt', async () => {
-  const work = mkdtempSafe();
+  const work = makeTempDir();
   try {
     const root = makeTempPackageRoot(TARGETS);
     const outDir = join(work, 'out');
@@ -197,7 +197,7 @@ test('упаковка во временный каталог с четырьм�
 });
 
 test('детерминированность: повторная упаковка того же корня даёт тот же .tgz', async () => {
-  const work = mkdtempSafe();
+  const work = makeTempDir();
   try {
     const root = makeTempPackageRoot(TARGETS);
     const a = await packRelease({ root, outDir: join(work, 'a') });
@@ -212,7 +212,7 @@ test('детерминированность: повторная упаковк�
 });
 
 test('отсутствующие таргеты: честный отчёт и отказ при requireAllTargets', async () => {
-  const work = mkdtempSafe();
+  const work = makeTempDir();
   try {
     // Только два таргета из четырёх: остальное — честный отчёт, не молчание.
     const root = makeTempPackageRoot(['win32-x64', 'linux-x64']);
